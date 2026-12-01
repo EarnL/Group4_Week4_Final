@@ -6,7 +6,8 @@ window.createAccountScreens = function ({api,escapeHtml:e,openModal,closeModal,t
   const heading=(eyebrow,title,subtitle,action='')=>`<div class="account-page-header"><div><span class="account-eyebrow">${eyebrow}</span><h1>${title}</h1><p>${subtitle}</p></div>${action}</div>`;
   const empty=(title,message)=>`<div class="account-empty">${icon(icons.users,36)}<h3>${title}</h3><p>${message}</p></div>`;
   const error=(el,err)=>{el.innerHTML=`<div class="card account-empty"><h3>Unable to load this page</h3><p role="alert">${e(err.message)}</p><button class="btn btn-outline" id="account-retry">Try again</button></div>`;};
-  const departmentOptions=(list,selected='')=>`<option value="">No department selected</option>${list.map(d=>`<option value="${e(d.name)}" ${d.name===selected?'selected':''}>${e(d.name)}</option>`).join('')}${selected&&!list.some(d=>d.name===selected)?`<option selected value="${e(selected)}">${e(selected)}</option>`:''}`;
+  const BSIT='BSIT';
+  const departmentOptions=()=>'<option value="BSIT" selected>BSIT</option>';
   const footer=(label='Save changes')=>`<button type="button" class="btn btn-outline" id="account-cancel">Cancel</button><button type="submit" form="account-dialog-form" class="btn btn-primary" id="account-save">${label}</button>`;
   const wireForm=(handler)=>{
     $('#account-cancel').onclick=closeModal;
@@ -30,7 +31,7 @@ window.createAccountScreens = function ({api,escapeHtml:e,openModal,closeModal,t
     $('#register-form').classList.remove('hidden');$('#login-form').classList.add('hidden');$('#role-tabs').classList.add('hidden');$('#signup-invite').classList.add('hidden');
     $('.form-panel-header h3').textContent='Create your account';$('.form-panel-header p').textContent='Use your student number to get started.';
     $('.login-card').classList.add('registration-mode');$('#register-error').classList.add('hidden');$('#reg-number').focus();
-    try {const list=await api('/api/departments');$('#reg-department').innerHTML=departmentOptions(list);}catch { /* department is optional */ }
+    $('#reg-department').value=BSIT;
   };
   $('#register-form').onsubmit=async event=>{
     event.preventDefault();const err=$('#register-error');err.classList.add('hidden');
@@ -66,7 +67,8 @@ window.createAccountScreens = function ({api,escapeHtml:e,openModal,closeModal,t
   async function renderAccounts(el) {
     el.innerHTML='<div class="account-loading">Loading user accounts…</div>';
     try {
-      const [users,departments]=await Promise.all([api('/api/admin/users'),api('/api/departments')]);
+      const users=await api('/api/admin/users');
+      const departments=[]; // Kept only for older dialog markup; selector contains BSIT only.
       el.innerHTML=heading('PEOPLE & ACCESS','User accounts','A home for every student and faculty member.',`<div class="wf-header-actions"><button id="admin-create-student" class="btn btn-outline">Create Student Account</button><button id="admin-create-faculty" class="btn btn-primary">${icon(icons.plus,18)} Create Faculty Account</button></div>`)+`
       <div class="card account-directory"><div class="account-toolbar"><label class="account-search">${icon(icons.search,18)}<input id="account-search" aria-label="Search accounts" placeholder="Search name, ID, or department…"></label><select id="account-role" aria-label="Filter by role"><option value="">All roles</option><option value="student">Students</option><option value="faculty">Faculty</option><option value="admin">Administrators</option></select><select id="account-status" aria-label="Filter by status"><option value="">All statuses</option><option value="1">Active</option><option value="0">Deactivated</option></select></div><div class="account-table-meta"><span id="account-result-count"></span><span>Student registration is self-service</span></div><div id="account-table"></div></div>`;
       const refresh=()=>renderAccounts(el);

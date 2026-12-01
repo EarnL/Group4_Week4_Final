@@ -164,7 +164,10 @@ async function bootstrap() {
 
 
   // ── Auth Middleware ──────────────────────────────────────────
-  await db.exec("INSERT OR IGNORE INTO departments(name) SELECT DISTINCT trim(department) FROM users WHERE department IS NOT NULL AND trim(department)!=''");
+  // The consultation portal is intentionally scoped to BSIT. Normalize older
+  // sample data on start and keep the directory value consistent everywhere.
+  await db.exec("INSERT OR IGNORE INTO departments(name) VALUES ('BSIT')");
+  await db.prepare("UPDATE users SET department='BSIT' WHERE role IN ('student','faculty') AND coalesce(department,'')!='BSIT'").run();
 
   async function auth(req, res, next) {
     if (!req.session.userId) return res.status(401).json({ error: 'Not authenticated' });
@@ -322,7 +325,8 @@ async function bootstrap() {
   });
 
   app.put('/api/profile', auth, require("./transaction-response")(db, async (req, res) => {
-    const { name, department, course, specialization, avatar } = req.body;
+    const { name, course, specialization, avatar } = req.body;
+    const department = 'BSIT';
     const { contact_number, contact_email } = req.body;
     const venueFields = ['consultation_location', 'meeting_link', 'consultation_instructions'];
     if (venueFields.some((k) => req.body[k] !== undefined)) {
@@ -334,7 +338,6 @@ async function bootstrap() {
     if (contact_number !== undefined && (typeof contact_number !== 'string' || contact_number.length > 30 || contact_number.trim() && (!/^[+\d\s()\-]+$/.test(contact_number) || contact_number.replace(/\D/g, '').length < 7 || contact_number.replace(/\D/g, '').length > 15))) return res.status(400).json({ error: 'Enter a valid contact number with 7–15 digits, or leave it blank.' });
     if (contact_email !== undefined && (typeof contact_email !== 'string' || contact_email.length > 254 || contact_email.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(contact_email.trim()))) return res.status(400).json({ error: 'Enter a valid contact email, or leave it blank.' });
     for (const key of ['name', 'department', 'course', 'specialization']) if (req.body[key] !== undefined && (typeof req.body[key] !== 'string' || req.body[key].length > 200 || key === 'name' && !req.body[key].trim())) return res.status(400).json({ error: 'Invalid profile field: ' + key });
-    if (department && !(await db.prepare('SELECT id FROM departments WHERE name=?').get(department.trim()))) return res.status(400).json({ error: 'Choose an existing department' });
     if (avatar !== undefined && (typeof avatar !== 'string' || avatar.length > 2000000 || avatar && !/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(avatar) && avatar !== '/images/default-avatar.png')) return res.status(400).json({ error: 'Please upload a PNG, JPEG, or WebP profile image' });
     if (avatar !== undefined) {
       await db.prepare(`UPDATE users SET name=coalesce(?,name), department=coalesce(?,department), course=coalesce(?,course), specialization=coalesce(?,specialization), avatar=? WHERE id=?`).

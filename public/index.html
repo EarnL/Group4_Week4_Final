@@ -41,8 +41,7 @@
           </div>
         </div>
         <div class="landing-nav-actions">
-          <a href="#about-section" class="landing-link">About</a>
-          <a href="#guidelines-section" class="landing-link">Guidelines</a>
+          <span class="landing-nav-label">BSIT Consultation Portal</span>
           <button class="btn btn-primary btn-sm goto-login-btn" id="landing-signin-btn" type="button">
             <span>Sign In</span>
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4"/><polyline points="10 17 15 12 10 7"/><line x1="15" y1="12" x2="3" y2="12"/></svg>
@@ -56,82 +55,43 @@
       <div class="landing-hero-content">
         <div class="official-tag">
           <span class="tag-pulse"></span>
-          Official School Consultation Portal
+          DLL · BSIT
         </div>
-        <h1>Bridging Students and Faculty Through Structured Academic Consultation</h1>
-        <p class="hero-desc" style="margin-bottom: 0;">
-          An institutional scheduling platform designed for <strong>Dalubhasaan ng Lungsod ng Lucena (DLL)</strong> to streamline consultation appointments, optimize faculty office hours, and foster academic collaboration.
-        </p>
+        <h1>Consult with your BSIT faculty, on your time.</h1>
+        <p class="hero-desc">View availability, reserve a slot, and keep every consultation in one place.</p>
+        <button class="btn btn-primary btn-lg goto-login-btn" type="button">Get started <span aria-hidden="true">→</span></button>
       </div>
     </div>
 
     <!-- Brief Info / Value Pillars -->
     <div class="landing-section" id="about-section">
-      <div class="section-badge">System Overview</div>
-      <h2 class="landing-sec-title">Standardized Academic Consultations</h2>
-      <p class="landing-sec-desc">A transparent, reliable, and convenient platform built specifically for DLL’s academic community.</p>
+      <div class="section-badge">How it works</div>
+      <h2 class="landing-sec-title">A clearer way to meet.</h2>
+      <p class="landing-sec-desc">Built for the DLL Bachelor of Science in Information Technology community.</p>
 
       <div class="info-cards-grid">
         <div class="info-card">
           <div class="info-icon">
             <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
           </div>
-          <h3>Faculty Office Hours</h3>
-          <p>View verified consultation slots per faculty member, department, and specialization without needing to visit offices in person.</p>
+          <h3>Find availability</h3>
+          <p>Explore BSIT faculty profiles and choose an open consultation slot.</p>
         </div>
 
         <div class="info-card">
           <div class="info-icon">
             <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
           </div>
-          <h3>Structured 15–60 Minute Slots</h3>
-          <p>Appointments are organized in dedicated intervals to prevent overlapping meetings, double bookings, and long waiting lines.</p>
+          <h3>Book with confidence</h3>
+          <p>Reserve a time with a clear purpose. The system prevents double booking.</p>
         </div>
 
         <div class="info-card">
           <div class="info-icon">
             <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
           </div>
-          <h3>Automated Updates</h3>
-          <p>Receive immediate alerts for appointment confirmations, faculty feedback remarks, schedule changes, or rescheduling.</p>
-        </div>
-      </div>
-    </div>
-
-    <!-- Institutional Guidelines Section -->
-    <div class="landing-section bg-light" id="guidelines-section">
-      <div class="section-badge">Institutional Policy</div>
-      <h2 class="landing-sec-title">Consultation Guidelines & Ethics</h2>
-      <p class="landing-sec-desc">Important reminders for students and faculty regarding institutional consultation decorum.</p>
-
-      <div class="guidelines-grid">
-        <div class="guideline-item">
-          <div class="guide-num">01</div>
-          <div class="guide-text">
-            <h4>Institutional Account Required</h4>
-            <p>Only verified school accounts may access the system to file and approve consultations.</p>
-          </div>
-        </div>
-        <div class="guideline-item">
-          <div class="guide-num">02</div>
-          <div class="guide-text">
-            <h4>Specify Academic Purpose</h4>
-            <p>Students must clearly state the consultation agenda (e.g. Capstone review, thesis guidance, course inquiries) upon requesting a slot.</p>
-          </div>
-        </div>
-        <div class="guideline-item">
-          <div class="guide-num">03</div>
-          <div class="guide-text">
-            <h4>Punctuality & Decorum</h4>
-            <p>Both faculty and students are expected to adhere strictly to the booked consultation hour to respect other reserved slots.</p>
-          </div>
-        </div>
-        <div class="guideline-item">
-          <div class="guide-num">04</div>
-          <div class="guide-text">
-            <h4>Advance Cancellation</h4>
-            <p>If unable to attend, cancel appointments at least 2 hours in advance so other students in need may book the vacated slot.</p>
-          </div>
+          <h3>Stay updated</h3>
+          <p>Follow request updates, appointment details, and reminders from your dashboard.</p>
         </div>
       </div>
     </div>
@@ -255,7 +215,7 @@
               <div class="field"><label for="reg-number">Student number</label><input id="reg-number" name="student_id" autocomplete="username" placeholder="e.g. 2026-00123" minlength="3" maxlength="30" pattern="[A-Za-z0-9][A-Za-z0-9\-]{2,29}" required></div>
               <div class="field"><label for="reg-name">Full name</label><input id="reg-name" name="name" autocomplete="name" placeholder="Juan Dela Cruz" maxlength="200" required></div>
               <div class="field"><label for="reg-course">Course / section</label><input id="reg-course" name="course" placeholder="e.g. BSIT-1A" maxlength="100" required></div>
-              <div class="field"><label for="reg-department">Department <span class="field-optional">Optional</span></label><select id="reg-department" name="department"><option value="">Select department</option></select></div>
+              <input id="reg-department" name="department" type="hidden" value="BSIT">
               <div class="field"><label for="reg-password">Password</label><input id="reg-password" name="password" type="password" autocomplete="new-password" minlength="8" maxlength="72" placeholder="At least 8 characters" required></div>
               <div class="field"><label for="reg-confirm">Confirm password</label><input id="reg-confirm" type="password" autocomplete="new-password" minlength="8" maxlength="72" placeholder="Re-enter your password" required></div>
             </div>
@@ -278,7 +238,7 @@
       </button>
       <div style="display:flex;align-items:center;gap:0.5rem">
         <img src="/images/dll-logo.png" alt="DLL Logo" style="width:28px;height:28px;border-radius:50%;background:#fff;padding:2px">
-        <span class="mobile-title">DLL Scheduler</span>
+        <span class="mobile-title">BSIT Consult</span>
       </div>
       <button id="mobile-notif-btn" aria-label="Notifications">
         <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8A6 6 0 006 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 01-3.46 0"/></svg>
@@ -290,7 +250,7 @@
     <aside id="sidebar">
       <div class="sidebar-brand">
         <img src="/images/dll-logo.png" alt="DLL Logo" style="width:34px;height:34px;border-radius:50%;background:#fff;padding:2px;box-shadow:0 2px 6px rgba(0,0,0,0.3)">
-        <span class="brand-text">DLL Scheduler</span>
+        <span class="brand-text">BSIT Consult</span>
       </div>
 
       <div class="sidebar-user" id="sidebar-user"></div>

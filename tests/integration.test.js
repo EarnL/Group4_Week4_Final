@@ -41,7 +41,7 @@ test('students register with a number and immediately get a student session',asy
  assert.equal((await request('/api/admin/users','GET',null,r.cookie)).status,403);
  assert.equal((await request('/api/admin/users','GET')).status,401);
 });
-test('admin bootstrap, account lifecycle, departments and school-wide reports',async()=>{
+test('admin bootstrap, account lifecycle, BSIT-only scope and school-wide reports',async()=>{
  const env={...process.env,DB_PATH:path.join(dir,'test.db'),SESSION_DB_PATH:path.join(dir,'sessions.db'),SESSION_SECRET:'integration-test-only',ADMIN_PASSWORD:'admin-test-password'};
  const setup=spawnSync(process.execPath,['scripts/setup-admin.js'],{cwd:path.resolve(__dirname,'..'),env,encoding:'utf8'});assert.equal(setup.status,0,setup.stderr);
  assert.notEqual(spawnSync(process.execPath,['scripts/setup-admin.js'],{cwd:path.resolve(__dirname,'..'),env,encoding:'utf8'}).status,0);
@@ -52,13 +52,12 @@ test('admin bootstrap, account lifecycle, departments and school-wide reports',a
  const overview=await request('/api/admin/overview','GET',null,admin);assert.equal(overview.status,200);assert.ok(overview.data.counts.some(x=>x.role==='admin'));
  const all=await request('/api/analytics?facultyId=all','GET',null,admin);assert.ok(new Set(all.data.appointments.map(a=>a.student_id)).size>1);
  assert.equal((await request('/api/admin/users','POST',{role:'admin',name:'Bad'},admin)).status,400);
- const dept=await request('/api/admin/departments','POST',{name:'Test Department'},admin);assert.equal(dept.status,201);
- assert.equal((await request('/api/admin/departments','POST',{name:'test department'},admin)).status,409);
+ assert.deepEqual((await request('/api/departments','GET')).data,[{id:1,name:'BSIT'}]);
+ assert.equal((await request('/api/admin/departments','POST',{name:'Test Department'},admin)).status,403);
  const made=await request('/api/admin/users','POST',{role:'faculty',faculty_id:'FAC-NEW',name:'Test Faculty',department:'Test Department',specialization:'Testing',password:'new-faculty-password'},admin);assert.equal(made.status,201);const id=made.data.user.id;
+ assert.equal(db.prepare('SELECT department FROM users WHERE id=?').get(id).department,'BSIT');
  const facLogin=await login('FAC-NEW','faculty','new-faculty-password');assert.equal(facLogin.status,200);
  assert.equal((await request('/api/admin/users','POST',{role:'faculty',faculty_id:'fac-new',name:'Duplicate',password:'new-faculty-password'},admin)).status,409);
- assert.equal((await request('/api/admin/departments/'+dept.data.id,'DELETE',null,admin)).status,409);
- assert.equal((await request('/api/admin/departments/'+dept.data.id,'PUT',{name:'Renamed Department'},admin)).status,200);assert.equal(db.prepare('SELECT department FROM users WHERE id=?').get(id).department,'Renamed Department');
  assert.equal((await request('/api/admin/users/'+id,'PUT',{is_active:false},admin)).status,200);
  assert.equal((await login('FAC-NEW','faculty','new-faculty-password')).status,401);assert.equal((await request('/api/me','GET',null,facLogin.cookie)).status,401);
  assert.equal((await request('/api/admin/users/'+id,'PUT',{is_active:true},admin)).status,200);
@@ -67,7 +66,7 @@ test('admin bootstrap, account lifecycle, departments and school-wide reports',a
  assert.equal((await request('/api/admin/users/'+signed.data.user.id,'PUT',{is_active:false},admin)).status,403);
  assert.equal((await request('/api/appointments/1','PUT',{status:'cancelled'},admin)).status,403);
  assert.equal((await request('/api/checkin','POST',{code:'FUTURE'},admin)).status,403);
- assert.equal((await request('/api/admin/users/'+id,'PUT',{department:''},admin)).status,200);assert.equal((await request('/api/admin/departments/'+dept.data.id,'DELETE',null,admin)).status,200);
+ assert.equal((await request('/api/admin/users/'+id,'PUT',{department:'Other Department'},admin)).status,200);assert.equal(db.prepare('SELECT department FROM users WHERE id=?').get(id).department,'BSIT');
  assert.ok(db.prepare("SELECT count(*) c FROM audit_log WHERE action='account.password_reset'").get().c>0);
  assert.deepEqual(db.pragma('foreign_key_check'),[]);
 });
@@ -87,7 +86,7 @@ async function uiFixture() {
 test('registration UI validates confirmation and enters the student dashboard',async()=>{
  const ui=await uiFixture();const {$,wait,submit,dom,errors}=ui;
  try {
-  $('#show-register').click();await wait(()=>$('#reg-department').options.length>1);await wait(ui.sessionSettled);await new Promise(r=>setTimeout(r,20));assert.ok($('#login-form').classList.contains('hidden'));
+  $('#show-register').click();await wait(()=>$('#reg-department').value==='BSIT');await wait(ui.sessionSettled);await new Promise(r=>setTimeout(r,20));assert.ok($('#login-form').classList.contains('hidden'));
   $('#reg-number').value='2026-UI01';$('#reg-name').value='UI Student';$('#reg-course').value='BSIT-1A';$('#reg-password').value='ui-student-password';$('#reg-confirm').value='different-password';
   submit('#register-form');assert.match($('#register-error').textContent,/do not match/);
   $('#reg-confirm').value='ui-student-password';submit('#register-form');await wait(()=>!$('#app').classList.contains('hidden'));await wait(()=>$('#page-content').textContent.includes('Welcome back'));

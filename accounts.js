@@ -46,6 +46,9 @@ function installAccounts(app, db, sessionDb, auth, safe) {
   const audit = async (actor, action, target, details = '') => await db.prepare('INSERT INTO audit_log(actor_id,action,target_id,details) VALUES(?,?,?,?)').run(actor, action, target, details);
   const revoke = async (id) => await sessionDb.prepare("DELETE FROM sessions WHERE json_extract(data,'$.userId')=?").run(id);
   const create = async (data) => {
+    // This portal serves the BSIT program only. Keep the value server-owned so
+    // browser requests cannot introduce another department.
+    data = { ...data, department: 'BSIT' };
     const role = data.role;
     const rawIdentifier = role === 'student' ? data.student_id : data.faculty_id;
     const identifier = typeof rawIdentifier === 'string' ? rawIdentifier.trim() : '';
@@ -61,7 +64,7 @@ function installAccounts(app, db, sessionDb, auth, safe) {
       return { user: await db.prepare('SELECT * FROM users WHERE id=?').get(id) };
     } catch (e) {if (e.code?.startsWith('SQLITE_CONSTRAINT')) return { status: 409, error: 'This ID is already registered' };throw e;}
   };
-  app.get('/api/departments', async (req, res) => res.json(await db.prepare('SELECT * FROM departments ORDER BY name').all()));
+  app.get('/api/departments', async (req, res) => res.json([{ id: 1, name: 'BSIT' }]));
   app.post('/api/register', limit, async (req, res) => {
     if (req.body.role !== undefined && req.body.role !== 'student') return res.status(400).json({ error: 'Self-registration is for students only' });
     const result = await create({ ...req.body, role: 'student' });
@@ -90,6 +93,9 @@ function installAccounts(app, db, sessionDb, auth, safe) {
     const user = await db.prepare('SELECT * FROM users WHERE id=?').get(req.params.id);
     if (!user) return res.status(404).json({ error: 'Account not found' });
     if (user.role === 'admin') return res.status(403).json({ error: 'Administrator accounts are managed through setup and their own profile' });
+    // Department is fixed to BSIT; preserve the existing request shape for
+    // older clients while keeping the stored value consistent.
+    req.body.department = 'BSIT';
     const allowed = ['name', 'department', 'course', 'specialization', 'is_active'];
     if (Object.keys(req.body).some((k) => !allowed.includes(k))) return res.status(400).json({ error: 'Unsupported account field' });
     for (const k of allowed.filter((k) => k !== 'is_active')) if (req.body[k] !== undefined && (typeof req.body[k] !== 'string' || req.body[k].length > 200 || k === 'name' && !req.body[k].trim())) return res.status(400).json({ error: 'Invalid ' + k });
@@ -112,6 +118,7 @@ function installAccounts(app, db, sessionDb, auth, safe) {
     res.json({ ok: true });
   });
   app.post('/api/admin/departments', auth, adminOnly, async (req, res) => {
+    return res.status(403).json({ error: 'This portal is dedicated to BSIT. Departments cannot be changed.' });
     if (!text(req.body.name, 120)) return res.status(400).json({ error: 'Enter a department name (maximum 120 characters)' });
     const name = req.body.name.trim();
     if (await db.prepare('SELECT id FROM departments WHERE name=?').get(name)) return res.status(409).json({ error: 'This department already exists' });
@@ -119,6 +126,7 @@ function installAccounts(app, db, sessionDb, auth, safe) {
     await audit(req.user.id, 'department.created', id, name);res.status(201).json({ id, name });
   });
   app.put('/api/admin/departments/:id', auth, adminOnly, async (req, res) => {
+    return res.status(403).json({ error: 'This portal is dedicated to BSIT. Departments cannot be changed.' });
     const department = await db.prepare('SELECT * FROM departments WHERE id=?').get(req.params.id);
     if (!department) return res.status(404).json({ error: 'Department not found' });
     if (!text(req.body.name, 120)) return res.status(400).json({ error: 'Enter a department name (maximum 120 characters)' });
@@ -128,6 +136,7 @@ function installAccounts(app, db, sessionDb, auth, safe) {
     res.json({ ok: true });
   });
   app.delete('/api/admin/departments/:id', auth, adminOnly, async (req, res) => {
+    return res.status(403).json({ error: 'This portal is dedicated to BSIT. Departments cannot be changed.' });
     const d = await db.prepare('SELECT * FROM departments WHERE id=?').get(req.params.id);
     if (!d) return res.status(404).json({ error: 'Department not found' });
     if (await db.prepare('SELECT id FROM users WHERE department=? COLLATE NOCASE').get(d.name)) return res.status(409).json({ error: 'Move accounts to another department before removing this one' });

@@ -318,13 +318,24 @@
       </div>`;
 
     const links = NAV[currentUser.role];
-    $('#sidebar-nav').innerHTML = links.map(l => `
+    const groupFor = id => {
+      if (['dashboard','faculty-dashboard','admin-dashboard'].includes(id)) return 'Overview';
+      if (['profile','notifications'].includes(id)) return 'Account';
+      if (['analytics','admin-records'].includes(id)) return 'Insights';
+      return 'Consultations';
+    };
+    let previousGroup = '';
+    $('#sidebar-nav').innerHTML = links.map(l => {
+      const group = groupFor(l.id);
+      const heading = group === previousGroup ? '' : `<p class="sidebar-section-label">${group}</p>`;
+      previousGroup = group;
+      return heading + `
       <button class="sidebar-link${l.id===currentPage?' active':''}" data-page="${l.id}" ${l.id===currentPage?'aria-current="page"':''}>
         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="${l.icon}"/></svg>
         <span>${l.label}</span>
         ${l.badge ? '<span class="badge-count hidden" id="badge-' + l.id + '"></span>' : ''}
       </button>
-    `).join('');
+    `;}).join('');
 
     $$('.sidebar-link[data-page]').forEach(a => a.addEventListener('click', () => navigate(a.dataset.page)));
     $('#btn-logout').onclick=logout;
@@ -351,7 +362,9 @@
 
   function renderPage(page) {
     const el = $('#page-content');
-    el.style.opacity = '0';
+    el.classList.remove('page-ready');
+    el.classList.add('page-loading');
+    el.innerHTML = '<div class="portal-page-loader" role="status" aria-live="polite"><span></span><span></span><span></span><p>Loading your workspace</p></div>';
     setTimeout(() => {
       if (!currentUser || currentPage!==page || !el.isConnected) return;
       switch (page) {
@@ -374,8 +387,8 @@
         case 'analytics':          renderAnalytics(el);        break;
         default: el.innerHTML = '<p>Page not found.</p>';
       }
-      el.style.transition = 'opacity .25s ease';
-      el.style.opacity = '1';
+      el.classList.remove('page-loading');
+      el.classList.add('page-ready');
     }, 50);
   }
 
