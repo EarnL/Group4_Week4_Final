@@ -69,7 +69,7 @@
   const accountScreens = window.createAccountScreens({api,escapeHtml,openModal,closeModal,toast,navigate,currentUser:()=>currentUser,onRegistered:result=>{ if(result.sign_in_required) {accountScreens.showSignIn();$('#login-email').value=result.user.student_id;toast('Account created. Sign in with your new password.','success');} else {currentUser=result.user;$('#register-form').reset();accountScreens.showSignIn();enterApp();toast('Welcome! Your student account is ready.','success');}}});
 
   const workflowScreens=window.createWorkflowScreens({api,escapeHtml,openModal,closeModal,toast,navigate,currentUser:()=>currentUser,showQRPassModal});
-  const portalHeader=window.createPortalHeader({api,escapeHtml,navigate,currentUser:()=>currentUser});
+  const portalHeader=window.createPortalHeader({api,escapeHtml,navigate,currentUser:()=>currentUser,onOpenNotification:openNotification});
   const consultationOverview=window.createConsultationOverview({escapeHtml,navigate,showPass:showQRPassModal,showDetails:(a,refresh)=>workflowScreens.showDetails(a,refresh)});
   let notificationTimer=null;
 
@@ -414,6 +414,44 @@
         if (fb) { fb.textContent = pendingTotal; fb.classList.toggle('hidden', pendingTotal === 0); }
       }
     } catch {}
+  }
+
+  function notificationDestination(notification) {
+    const title=String(notification.title||'').toLowerCase();
+    if (currentUser.role==='admin') return 'admin-records';
+    if (/next in line|now being served|turn skipped|recalled to queue|arrival confirmed/.test(title)) return currentUser.role==='faculty'?'fac-queue':'queue';
+    if (currentUser.role==='faculty' && /upcoming consultation|starting soon/.test(title)) return 'fac-schedule';
+    return currentUser.role==='faculty'?'fac-requests':'appointments';
+  }
+
+  function notificationIcon(notification) {
+    const title=String(notification.title||'').toLowerCase();
+    if (/next in line|starting soon/.test(title)) return '⌁';
+    if (/request|reschedule/.test(title)) return '↗';
+    if (/cancel|reject|missed/.test(title)) return '×';
+    return 'i';
+  }
+
+  function whenPageReady(page, callback, remaining=16) {
+    const pageContent=$('#page-content');
+    if (currentPage===page && pageContent?.classList.contains('page-ready')) return callback();
+    if (remaining>0) setTimeout(()=>whenPageReady(page,callback,remaining-1),75);
+  }
+
+  async function openNotification(notification) {
+    if (!notification?.id) return;
+    if (!notification.is_read) await api(`/api/notifications/${notification.id}/read`, { method: 'PUT' });
+    const destination=notificationDestination(notification);
+    navigate(destination);
+    loadNotifCount();
+    if (!notification.related_id) return;
+    let appointment;
+    try {
+      if (currentUser.role==='admin') appointment=(await api(`/api/appointments/${notification.related_id}/history`)).appointment;
+      else appointment=(await api('/api/appointments')).find(a=>Number(a.id)===Number(notification.related_id));
+    } catch (err) { toast('The related consultation is no longer available.','error'); return; }
+    if (!appointment) { toast('The related consultation is no longer available.','error'); return; }
+    whenPageReady(destination,()=>workflowScreens.showDetails(appointment,()=>renderPage(destination)));
   }
 
   // ══════════════════════════════════════════════════════════
@@ -1325,23 +1363,22 @@
         ${notifications.length === 0
           ? '<div class="empty-state" style="padding:2rem"><p>No notifications</p></div>'
           : notifications.map(n => `
-            <div class="notif-item ${n.is_read ? '' : 'unread'}" data-id="${n.id}">
-              <div class="notif-icon ${n.type}">
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 8A6 6 0 006 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 01-3.46 0"/></svg>
-              </div>
-              <div class="notif-content">
-                <div class="notif-title">${escapeHtml(n.title)}</div>
-                <div class="notif-msg">${escapeHtml(n.message)}</div>
-                <div class="notif-time">${new Date(n.created_at).toLocaleString()}</div>
-              </div>
-            </div>`).join('')
+            <button class="notif-item ${n.is_read ? '' : 'unread'}" data-id="${n.id}" type="button" aria-label="Open ${escapeHtml(n.title)}">
+              <span class="notif-icon ${n.type}" aria-hidden="true">${notificationIcon(n)}</span>
+              <span class="notif-content">
+                <span class="notif-title">${escapeHtml(n.title)} ${n.is_read?'':'<em>New</em>'}</span>
+                <span class="notif-msg">${escapeHtml(n.message)}</span>
+                <span class="notif-meta"><time>${new Date(n.created_at).toLocaleString()}</time><span>Open related consultation <b aria-hidden="true">›</b></span></span>
+              </span>
+            </button>`).join('')
         }
       </div>`;
 
-    $$('.notif-item.unread').forEach(item => item.addEventListener('click', async () => {
-      await api(`/api/notifications/${item.dataset.id}/read`, { method: 'PUT' });
-      item.classList.remove('unread');
-      loadNotifCount();
+    $$('.notif-item').forEach(item => item.addEventListener('click', async () => {
+      const notification=notifications.find(n=>Number(n.id)===Number(item.dataset.id));
+      if (!notification) return;
+      try { await openNotification(notification); }
+      catch (err) { toast(err.message||'Unable to open this notification.','error'); }
     }));
 
     $('#mark-all-read').addEventListener('click', async () => {

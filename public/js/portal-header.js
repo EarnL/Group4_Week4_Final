@@ -1,4 +1,4 @@
-window.createPortalHeader=function({api,escapeHtml:e,navigate,currentUser}){
+window.createPortalHeader=function({api,escapeHtml:e,navigate,currentUser,onOpenNotification}){
  const $=s=>document.querySelector(s);let data={notifications:[],unread:0},generation=0;
  function identity(){const u=currentUser(),photo=u.avatar&&u.avatar!=='/images/default-avatar.png';return `<span class="header-avatar">${photo?`<img src="${e(u.avatar)}" alt="Your profile photo" onerror="this.hidden=true;this.nextElementSibling.hidden=false">`:''}<span class="header-initials" ${photo?'hidden':''}>${e(u.name.split(' ').filter(Boolean).map(x=>x[0]).slice(0,2).join(''))}</span></span><div class="header-identity"><strong>${e(u.name)}</strong><small>${e(u.role)}</small></div>`;}
  const small=()=>window.innerWidth<=900;
@@ -21,13 +21,19 @@ window.createPortalHeader=function({api,escapeHtml:e,navigate,currentUser}){
   if(event.key==='Escape'&&!$('#header-notifications')?.hidden)closePopup(true);
  }
  function update(value){data=value;const count=$('#header-notif-count');if(!count)return;count.textContent=value.unread>99?'99+':String(value.unread);count.hidden=value.unread===0;$('#mobile-notif-btn').setAttribute('aria-label',`Notifications, ${value.unread} unread`);if(!$('#header-notifications').hidden)draw();}
+ function icon(n){
+  if(/next in line|starting soon/i.test(n.title))return '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2a7 7 0 0 0-7 7c0 7-3 9-3 9h20s-3-2-3-9a7 7 0 0 0-7-7Z"/><path d="M9 21h6"/></svg>';
+  if(/request|reschedule/i.test(n.title))return '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v12H8l-4 4V5Z"/><path d="M8 10h8M8 13h5"/></svg>';
+  if(/cancel|reject|missed/i.test(n.title))return '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m9 9 6 6m0-6-6 6"/></svg>';
+  return '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 10v6m0-9h.01"/></svg>';
+ }
  function draw(){
   const list=$('#header-notification-list');if(!list)return;
   $('#header-unread-label').textContent=`${data.unread} unread`;
-  list.innerHTML=data.notifications.length?data.notifications.slice(0,6).map(n=>`<button class="header-notification ${n.is_read?'':'is-unread'}" data-notification="${n.id}"><span class="header-notification-dot" aria-hidden="true"></span><span><strong>${e(n.title)}</strong><span>${e(n.message)}</span></span></button>`).join(''):'<p class="header-empty">You are all caught up. New appointment updates will appear here.</p>';
+  list.innerHTML=data.notifications.length?data.notifications.slice(0,6).map(n=>`<button class="header-notification ${n.is_read?'':'is-unread'}" data-notification="${n.id}" aria-label="Open notification: ${e(n.title)}"><span class="header-notification-icon" aria-hidden="true">${icon(n)}</span><span class="header-notification-copy"><strong>${e(n.title)}</strong><span>${e(n.message)}</span><small>${n.is_read?'Opened':'New'} · View details</small></span><span class="header-notification-arrow" aria-hidden="true">›</span></button>`).join(''):'<p class="header-empty">You are all caught up. New appointment updates will appear here.</p>';
   list.querySelectorAll('[data-notification]').forEach(button=>button.onclick=async()=>{
    const id=generation;
-   try{await api(`/api/notifications/${button.dataset.notification}/read`,{method:'PUT'});if(id!==generation||!currentUser())return;closePopup();navigate('notifications');const fresh=await api('/api/notifications');if(id!==generation||!currentUser())return;update(fresh);setTimeout(()=>{if(id!==generation)return;const target=document.querySelector(`.notif-item[data-id="${button.dataset.notification}"]`);if(target){target.setAttribute('tabindex','-1');target.focus();target.scrollIntoView?.({block:'center'});}},250);}catch(err){if(id===generation)list.innerHTML=`<p class="header-empty" role="alert">${e(err.message)}</p>`;}
+   try{const notification=data.notifications.find(n=>Number(n.id)===Number(button.dataset.notification));if(!notification)return;await onOpenNotification?.(notification);if(id!==generation||!currentUser())return;closePopup();const fresh=await api('/api/notifications');if(id!==generation||!currentUser())return;update(fresh);}catch(err){if(id===generation)list.innerHTML=`<p class="header-empty" role="alert">${e(err.message)}</p>`;}
   });
  }
  function mount(){
