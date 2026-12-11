@@ -29,11 +29,15 @@ window.createWorkflowScreens = function({api,escapeHtml:e,openModal,closeModal,t
     };
   }
   const localTimestamp=(date,time)=>new Date(`${date}T${time}:00+08:00`);
+  const isExpiredPending = a => a.status==='pending' && localTimestamp(a.date,a.end_time)<=new Date();
   function actions(a) {
     const faculty=currentUser().role==='faculty';
     if(currentUser().role==='admin')return [];
     const result=[];
-    if(faculty&&a.status==='pending')result.push(['approve','Approve request'],['reject','Reject request']);
+    if(faculty&&a.status==='pending'){
+      if(!isExpiredPending(a))result.push(['approve','Approve request']);
+      result.push(['reject','Reject request']);
+    }
     if(faculty&&a.status==='checked-in'&&a.queue_status==='serving')result.push(['complete','Complete consultation']);
     if(faculty&&a.status==='approved'&&localTimestamp(a.date,a.end_time)<=new Date())result.push(['missed','Mark as missed']);
     if(['pending','approved'].includes(a.status))result.push(['reschedule',faculty?'Propose a new time':'Request reschedule']);
@@ -44,7 +48,9 @@ window.createWorkflowScreens = function({api,escapeHtml:e,openModal,closeModal,t
   function rowActions(a) {
     const list=actions(a), faculty=currentUser().role==='faculty';
     const quick = faculty && a.status==='pending'
-      ? `<button class="btn btn-success btn-sm wf-quick-btn" data-wf-quick="approve" data-wf-id="${a.id}" type="button">Approve</button><button class="btn btn-outline btn-sm wf-quick-btn danger" data-wf-quick="reject" data-wf-id="${a.id}" type="button">Reject</button>`
+      ? (isExpiredPending(a)
+        ? `<button class="btn btn-outline btn-sm wf-quick-btn" data-wf-quick="reschedule" data-wf-id="${a.id}" type="button" title="Requested time has already passed">Propose new time</button><button class="btn btn-outline btn-sm wf-quick-btn danger" data-wf-quick="reject" data-wf-id="${a.id}" type="button">Reject</button>`
+        : `<button class="btn btn-success btn-sm wf-quick-btn" data-wf-quick="approve" data-wf-id="${a.id}" type="button">Approve</button><button class="btn btn-outline btn-sm wf-quick-btn danger" data-wf-quick="reject" data-wf-id="${a.id}" type="button">Reject</button>`)
       : '';
     return `<div class="wf-row-actions">${quick}<button class="btn btn-outline btn-sm" data-wf-view="${a.id}">Details</button>${list.length?`<select aria-label="Actions for appointment ${a.id}" data-wf-action="${a.id}"><option value="">Actions…</option>${list.map(([value,label])=>`<option value="${value}">${label}</option>`).join('')}</select>`:''}</div>`;
   }
@@ -133,7 +139,7 @@ window.createWorkflowScreens = function({api,escapeHtml:e,openModal,closeModal,t
         const q=$('#wf-appointment-search').value.trim().toLowerCase(),status=$('#wf-appointment-status').value,from=$('#wf-appointment-from').value,to=$('#wf-appointment-to').value;
         const rows=appointments.filter(a=>(!status||a.status===status)&&(!from||a.date>=from)&&(!to||a.date<=to)&&[a.student_name,a.faculty_name,a.purpose,a.remarks,a.faculty_remarks,a.sid].some(v=>String(v||'').toLowerCase().includes(q)));
         $('#wf-appointment-count').textContent=rows.length+' appointment'+(rows.length===1?'':'s');
-        $('#wf-appointments-table').innerHTML=rows.length?`<div class="table-wrapper"><table class="data-table wf-table"><thead><tr><th>${faculty?'Student':'Faculty'}</th><th>Date & time</th><th>Purpose</th><th>Status</th><th>Manage</th></tr></thead><tbody>${rows.map(a=>`<tr><td data-label="${faculty?'Student':'Faculty'}"><strong>${e(faculty?a.student_name:a.faculty_name)}</strong><small>${e(faculty?a.student_course||a.sid||'':a.faculty_dept||'')}</small></td><td data-label="Date & time"><strong>${e(formatDate(a.date))}</strong><small>${e(a.time_slot)}–${e(a.end_time)}</small></td><td data-label="Purpose" class="wf-purpose">${e(a.purpose)}${pending.some(r=>r.appointment_id===a.id)?'<small class="wf-pending-note">Reschedule pending</small>':''}</td><td data-label="Status">${badge(a.status)}</td><td data-label="Manage">${rowActions(a)}</td></tr>`).join('')}</tbody></table></div>`:empty('No appointments found',faculty?'Try another filter or check back when students send requests.':'Try another filter or book a new consultation.');
+        $('#wf-appointments-table').innerHTML=rows.length?`<div class="table-wrapper"><table class="data-table wf-table"><thead><tr><th>${faculty?'Student':'Faculty'}</th><th>Date & time</th><th>Purpose</th><th>Status</th><th>Manage</th></tr></thead><tbody>${rows.map(a=>`<tr><td data-label="${faculty?'Student':'Faculty'}"><strong>${e(faculty?a.student_name:a.faculty_name)}</strong><small>${e(faculty?a.student_course||a.sid||'':a.faculty_dept||'')}</small></td><td data-label="Date & time"><strong>${e(formatDate(a.date))}</strong><small>${e(a.time_slot)}–${e(a.end_time)}</small></td><td data-label="Purpose" class="wf-purpose">${e(a.purpose)}${pending.some(r=>r.appointment_id===a.id)?'<small class="wf-pending-note">Reschedule pending</small>':''}${isExpiredPending(a)?'<small class="wf-pending-note">Requested time has passed</small>':''}</td><td data-label="Status">${badge(a.status)}</td><td data-label="Manage">${rowActions(a)}</td></tr>`).join('')}</tbody></table></div>`:empty('No appointments found',faculty?'Try another filter or check back when students send requests.':'Try another filter or book a new consultation.');
         bindActions($('#wf-appointments-table'),appointments,refresh);
       };
       $('#wf-appointment-search').oninput=table;for(const id of ['status','from','to'])$('#wf-appointment-'+id).onchange=table;table();

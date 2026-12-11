@@ -38,23 +38,24 @@ function createSchedulingService(db, notify) {
   const schedules = async (id, date) => await db.prepare('SELECT * FROM faculty_schedules WHERE faculty_id=? AND is_available=1 AND (specific_date=? OR (specific_date IS NULL AND day_of_week=?)) ORDER BY start_time').all(id, date, weekday(date));
   const blocks = async (id, date) => await db.prepare('SELECT * FROM blocked_dates WHERE faculty_id=? AND date=?').all(id, date);
   function fits(s, date, start, end) {return (s.specific_date ? s.specific_date === date : s.day_of_week === weekday(date)) && s.start_time <= start && s.end_time >= end;}
-  async function availableSlots(id, date, studentId, exclude = 0, now = new Date()) {
+  async function availableSlots(id, date, studentId, exclude = 0, now = new Date(), allowInProgress = false) {
     await faculty(id);if (!validDate(date)) fail('Choose a valid date');if (date < schoolDate(now)) return [];
     const blocked = await blocks(id, date);
     const bookings = await db.prepare("SELECT time_slot,end_time FROM appointments WHERE date=? AND (faculty_id=? OR student_id=?) AND id!=? AND status IN ('pending','approved','checked-in','completed')").all(date, id, studentId || 0, exclude);
     const slots = [];
     for (const s of await schedules(id, date)) for (let n = minutes(s.start_time); n + s.slot_duration <= minutes(s.end_time); n += s.slot_duration) {
       const start = time(n),end = time(n + s.slot_duration);
-      if (instant(date, start) <= now || blocked.some((b) => !b.start_time || overlaps(start, end, b.start_time, b.end_time)) || bookings.some((b) => overlaps(start, end, b.time_slot, b.end_time))) continue;
+      const expired = allowInProgress ? instant(date, end) <= now : instant(date, start) <= now;
+      if (expired || blocked.some((b) => !b.start_time || overlaps(start, end, b.start_time, b.end_time)) || bookings.some((b) => overlaps(start, end, b.time_slot, b.end_time))) continue;
       if (!slots.some((x) => x.start === start && x.end === end)) slots.push({ start, end, duration: s.slot_duration });
     }
     return slots.sort((a, b) => a.start.localeCompare(b.start));
   }
-  async function validateSlot(id, studentId, date, start, end, exclude = 0) {
+  async function validateSlot(id, studentId, date, start, end, exclude = 0, allowInProgress = false) {
     if (!validDate(date) || !validTime(start) || !validTime(end) || start >= end) fail('Choose a valid date and time range');
     await faculty(id);
-    if (instant(date, start) <= new Date()) fail('The selected appointment time has already passed');
-    if (!(await availableSlots(id, date, studentId, exclude)).some((s) => s.start === start && s.end === end)) fail('This slot is unavailable. Choose a slot within the faculty’s current consultation hours and slot duration.', 409);
+    if ((allowInProgress ? instant(date, end) : instant(date, start)) <= new Date()) fail('The selected appointment time has already passed. Propose a new time or reject this request.');
+    if (!(await availableSlots(id, date, studentId, exclude, new Date(), allowInProgress)).some((s) => s.start === start && s.end === end)) fail('This slot is unavailable. Choose a slot within the faculty’s current consultation hours and slot duration.', 409);
   }
   const event = async (id, actor, action, details = {}) => await db.prepare('INSERT INTO appointment_events(appointment_id,actor_id,action,details) VALUES(?,?,?,?)').run(id, actor, action, JSON.stringify(details));
   const code = () => 'DLL-' + crypto.randomBytes(10).toString('hex').toUpperCase();
@@ -123,7 +124,7 @@ async function installScheduling({ app, db, auth, facultyOnly, notify }) {
     if (status === 'cancelled' && req.user.role === 'faculty' && !text(b.reason || b.faculty_remarks)) fail('Enter a cancellation reason');
     if (status === 'no-show' && instant(a.date, a.end_time) > new Date()) fail('An appointment cannot be marked missed before its scheduled end', 409);
     if (status === 'completed' && a.queue_status !== 'serving') fail('Start the consultation in the queue before completing it', 409);
-    if (status === 'approved') await validateSlot(a.faculty_id, a.student_id, a.date, a.time_slot, a.end_time, a.id);
+    if (status === 'approved') await validateSlot(a.faculty_id, a.student_id, a.date, a.time_slot, a.end_time, a.id, true);
     const reason = b.reason || b.faculty_remarks || '';if (typeof reason !== 'string' || reason.length > 2000) fail('Reason must be at most 2000 characters');
     await db.prepare("UPDATE appointments SET status=coalesce(?,status),faculty_remarks=coalesce(?,faculty_remarks),cancel_reason=CASE WHEN ?='cancelled' THEN ? ELSE cancel_reason END,updated_at=datetime('now','localtime') WHERE id=?").run(status || null, b.faculty_remarks ?? (status === 'rejected' ? reason : null), status || null, reason, a.id);
     if (status === 'approved' && !a.queue_number) {const n = (await db.prepare('SELECT coalesce(max(queue_number),0)+1 AS n FROM appointments WHERE faculty_id=? AND date=?').get(a.faculty_id, a.date)).n;await db.prepare('UPDATE appointments SET queue_number=? WHERE id=?').run(n, a.id);}

@@ -1797,7 +1797,7 @@
                       <small style="color:var(--text-muted)">${a.date} · ${a.time_slot} · ${escapeHtml(a.purpose)}</small>
                     </div>
                   </div>
-                  <span class="badge pending">pending</span>
+                  <button type="button" class="btn btn-outline btn-sm fac-dash-review-pending" data-id="${a.id}">Review</button>
                 </div>
               `).join('')
           }
@@ -1809,6 +1809,10 @@
     $('#fac-dash-goto-queue')?.addEventListener('click', () => navigate('fac-queue'));
     $('#goto-fac-queue-link')?.addEventListener('click', () => navigate('fac-queue'));
     $('#fac-dash-goto-analytics')?.addEventListener('click', () => navigate('analytics'));
+    $$('.fac-dash-review-pending').forEach(btn => btn.addEventListener('click', () => {
+      const match = pending.find(x => x.id === Number(btn.dataset.id));
+      if (match) workflowScreens.showDetails(match, () => renderFacultyDashboard(el));
+    }));
   }
 
   // ── Faculty Appointment Requests ───────────────────────────
