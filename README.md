@@ -1,133 +1,163 @@
 # DLL Faculty Consultation Hour Scheduler
 
-A local web application for student appointment requests, faculty office hours, QR check-in, consultation queues, notifications, and private reports.
+**A Web-Based Appointment Scheduling System for IT Faculty and Students**  
+*Mini Capstone Project — Bachelor of Science in Information Technology (BSIT)*  
+*Dalubhasaan ng Lungsod ng Lucena (DLL), Lucena City, Quezon*
 
-## Run on Windows
+**Group 4:** Arnel N. Caparros · Robert Josh F. Deiparine · Raeven Ladine P. Maranan  
+**Live Portal:** https://earnl-it-consultation.netlify.app  
+**Timezone:** Philippine Time (`Asia/Manila`)
 
-Install Node.js with npm. This project was verified using Node.js 24.14.0.
+---
 
-Open PowerShell in the directory containing `package.json`:
+## Overview
+
+The **Faculty Consultation Hour Scheduler** replaces manual, Messenger-based, and first-come, first-served consultation sign-ups at the DLL Information Technology (BSIT) Department with a conflict-free web portal. It supports student self-registration, live faculty availability discovery, appointment approvals and two-way rescheduling, QR/student-number arrival check-in, a live virtual consultation queue, in-app reminders, department analytics, and verified database backups.
+
+All **19 Week 1 functional requirements (`FR-01` – `FR-19`)** are implemented and verified, alongside campus-ready enhancements including QR pass check-in, live queuing, `.ics` calendar exports, and an installable mobile Progressive Web App (PWA).
+
+---
+
+## Key Features
+
+### Student Module
+- **Instant Self-Registration & Sign-In:** Register using a unique student number (3–30 letters, digits, or hyphens), full name, course/section, and an 8+ character password (`BSIT` department scoped).
+- **Interactive Faculty Directory:** Searchable BSIT faculty cards showing specializations, office locations/instructions, and next available consultation slot.
+- **Conflict-Free Booking & Smart Recommendations:** Multi-step booking with highlighted published hours and blocked dates, earliest conflict-free slot recommendations, and predefined/custom consultation purposes.
+- **Appointment Management & Calendar Sync:** Track status (`pending`, `approved`, `checked-in`, `completed`, `rejected`, `cancelled`, `no-show`), request reschedules without losing the original slot, cancel bookings, and download `.ics` calendar invites.
+- **Consultation QR Pass & Live Queue:** View/print an approved Consultation Pass (QR code + manual code fallback) and track live queue position with optional audio/browser **Queue Alerts**.
+
+### Faculty Module
+- **Flexible Availability Management:** Configure recurring weekly or date-specific consultation hours with **15, 30, 45, or 60-minute** slot durations, plus full-day or partial-day unavailability blocks. Conflicting edits flag affected bookings instead of silently cancelling them.
+- **Streamlined Request Approvals:** One-click **Approve** and **Reject** (with required reason) buttons on pending requests, quick **Review** buttons on the Dashboard, and expired-slot protection that prompts **Propose new time** or **Reject** when a requested time has passed.
+- **Schedule Calendar & Student Roster:** Day, Week, and Month schedule views (`My Schedule`), consultation venue/meeting-link settings in **My Profile** (notifying upcoming students on change), and a searchable **My Students** history view.
+- **QR Check-In & Live Virtual Queue:** Faculty-only arrival review and confirmation via camera QR scan, manual code, or **Student Number** lookup (opens 15 minutes before the slot; late arrivals require a recorded reason). Manage active consultations with **Start Serving**, **Skip**, **Recall**, **Complete** (with optional summary/action items), and **Print Sheet**.
+
+### Administrator Module
+- **Role-Grouped User Governance:** Manage accounts in **User Accounts** separated into **Faculty Members**, **Students**, and **Administrators** with filter tabs, search, creation, editing, password resets, and deactivation/reactivation (deactivating a faculty account revokes sessions and notifies students with upcoming bookings).
+- **IT Department Records & Analytics:** Searchable, paginated monitoring across all appointment statuses, BSIT-wide KPI dashboards, and formula-safe CSV exports across all matching records.
+- **Verified Backups:** Create and download integrity-checked database backups (`SQLite` locally or compressed `.json.gz` snapshots on PostgreSQL) with full audit logging.
+
+### Security, Performance & PWA
+- `bcryptjs` password hashing, regenerated session IDs on login, persistent database-backed sessions, Remember Me support (7-day option), session revocation on password change/deactivation, login/registration rate limiting, same-origin write checks, strict `Content-Security-Policy` headers, HTML escaping, and CSV/ICS neutralization.
+- No sensitive student PII or QR payloads cached in `localStorage` or the service worker; compressed logos/avatars, lazy-loaded QR libraries, subtle GPU-accelerated UI animations (`prefers-reduced-motion` aware), and an installable mobile PWA shell.
+
+---
+
+## Quick Start (Run Locally)
+
+### Prerequisites
+- **Node.js** (verified on Node.js `24.14.0`; v20+ LTS supported) with `npm`
+
+### Setup & Launch
+Open PowerShell or a terminal in the directory containing `package.json`:
 
 ```powershell
+# 1. Install dependencies (first time only)
 npm install
+
+# 2. Start the local server
 npm start
 ```
 
-Visit http://localhost:3000. Stop the server with Ctrl+C.
+Open **http://localhost:3000** in Chrome or Edge. Press `Ctrl + C` in the terminal to stop cleanly.
+
+### Useful Commands
 
 ```powershell
-npm run dev   # Restart automatically when server code changes
-npm test      # Integration checks against disposable databases
-```
-
-Use separate browser profiles or a private window to test student and faculty simultaneously.
-
-## Demo accounts
-
-Fresh installations seed `student@dll.edu.ph` and `faculty@dll.edu.ph`, both with password `123456`. Choose the matching login role. Existing installations retain their actual account passwords; demo passwords no longer bypass password checks. New passwords require at least 8 characters and at most 72 UTF-8 bytes.
-
-## Student registration
-
-Select **Student → Create an account** on the sign-in page. Enter a student number, full name, course/section, and password (department is fixed to BSIT). Successful signup signs the student in immediately. No email, activation code, or administrator approval is required. Student numbers accept 3–30 letters, digits, or hyphens and cannot be registered twice, including for deactivated accounts. Numbers are self-declared; the system checks format and uniqueness, not official enrollment.
-
-## Administration
-
-The **Admin** sign-in tab uses a separate administrator username. The first administrator is created locally with:
-
-```powershell
+npm run dev            # Auto-restart server on code changes
+npm test               # Run all 56 automated integration, security, PWA & UI tests
 npm run setup:admin -- --username admin --name "System Administrator"
+npm run build:netlify  # Build Netlify frontend bundle with API proxy
 ```
 
-Setup prints a randomly generated password once. Alternatively, supply `ADMIN_PASSWORD` through the environment. Setup refuses to overwrite an existing administrator. Change the generated password in **My Profile** after signing in. There is no public administrator or faculty registration.
+> Use separate browser profiles or a private/incognito window to test Student, Faculty, and Admin accounts simultaneously.
 
-The administration area includes:
+### Demo Accounts (Fresh Local Database)
+When starting with an empty `users` table (and `SEED_DEMO` not set to `false`), the server seeds sample BSIT accounts:
+- **Student:** `student@dll.edu.ph` / `123456` (select the **Student** tab)
+- **Faculty:** `faculty@dll.edu.ph` (or `FAC-001`) / `123456` (select the **Faculty** tab)
+- **Admin:** Created locally with `npm run setup:admin -- --username admin --name "System Administrator"` (prints a generated password once, or reads `ADMIN_PASSWORD` from the environment; select the **Admin** tab).
 
-- Overview with account counts, consultation totals, quick links, and recent audit activity.
-- Searchable accounts, filtered by role and status.
-- Faculty account creation with faculty ID, name, department, specialization, and initial password; optional student account creation for assistance, without changing open self-registration.
-- Editing student and faculty details, deactivation/reactivation, and password resets.
-- IT department administration with user accounts, appointment records, and reports; no separate Departments page.
-- Searchable, paginated appointment records and history, including cancelled and missed records.
-- IT department analytics and CSV exports with date, status, faculty and record-search filters; exports include matching records across all pages.
+Existing databases keep their actual passwords; new passwords require **8–72 UTF-8 bytes**.
 
-Deactivation signs the account out while preserving consultation history. Password resets revoke its sessions. Admin accounts cannot be deactivated or reset through the account table; administrators change their own password through their profile. Faculty and students cannot access admin endpoints. Administration changes are recorded in an audit log.
+---
 
-Demo data is inserted transactionally only when the users table is empty. Schema upgrades run automatically and preserve existing accounts and appointments.
+## Consultation Workflow
 
-## Interactive faculty directory
+1. **Publish Hours:** Faculty set weekly or date-specific consultation hours (15–60 min slots) and room/online instructions.
+2. **Book Slot:** Students pick a faculty member, date, and open slot, then submit a consultation purpose.
+3. **Approve or Reschedule:** Faculty approve, reject (with reason), or propose a new time.
+4. **Confirm Arrival:** On the scheduled `Asia/Manila` date (opening 15 minutes early), the assigned faculty scans the student's QR pass, enters the code, or looks up their student number.
+5. **Serve & Complete:** Faculty call students in scheduled order (`Start Serving`, `Skip`, `Recall`, `Complete` with optional summary notes). Deduplicated in-app reminders trigger 24 hours and 30 minutes before approved consultations.
 
-Faculty Members now offers searchable cards, upcoming availability, and a responsive full-page profile with published hours and live slots. Students can select a slot and continue directly to the consultation details form. Slots are rechecked before the handoff and again on booking submission. Faculty and administrators can browse without booking. The original IT department logo is included in the directory header.
+---
 
-## Workflow
+## Verification & Quality Summary
 
-1. Faculty configure recurring or date-specific consultation hours and choose 15, 30, 45, or 60-minute appointments. Availability blocks can cover a whole day or specific hours.
-2. Students choose faculty, date, and an available slot of the configured duration, then submit a request.
-3. Faculty approve or reject requests.
-4. On the scheduled Manila date, the assigned faculty reviews the QR/code or student-number lookup and confirms arrival.
-5. Faculty start, skip, recall, and complete consultations in the queue. Complete or skip the current consultation before serving another student.
+| Check | Result | Scope |
+| :--- | :---: | :--- |
+| **Automated Test Suite (`npm test`)** | **56 / 56 Passing** | SQLite & embedded PostgreSQL transactions, concurrency/double-booking locks, auth & role isolation, CSP/origin security, QR check-in, rescheduling, backups/restore, PWA manifest/SW, Netlify proxy routing, and JSDOM UI flows |
+| **Week 3 Campus UAT** | **51 / 51 Passing** | 17 student & faculty features tested by 3 DLL BSIT campus respondents (2 IT students, 1 IT faculty) |
 
-The API and booking screen support appointments lasting 15–60 minutes in 15-minute intervals according to each faculty member’s configured slot duration. Faculty and student time conflicts are rejected. Terminal appointments cannot be reopened.
+---
 
-Reports and CSV exports remain scoped to the signed-in student or faculty member, including when selecting “all.” Administrators can view school-wide reports. Notifications are in-app; no email or SMS service is configured. Approved appointments generate deduplicated reminders within 24 hours and 30 minutes of their start for both parties. Reminders run every 30 seconds while the server is running; the notification badge also refreshes every 30 seconds. Queue screens poll every eight seconds. Slot recommendations use availability rules over the next two weeks.
+## Architecture & Project Structure
 
-Camera scanning requires browser permission and a secure browser context (localhost or HTTPS). Manual verification-code entry and faculty lookup by student number are available. Arrival requires assigned-faculty review and confirmation, opens 15 minutes before the scheduled time on the appointment date, and requires a recorded reason after the scheduled end. Students cannot self-check in. Duplicate scans preserve the original arrival; queue ordering follows scheduled times.
+| Path | Description |
+| :--- | :--- |
+| `server.js` | Express API, session store, security/CSP middleware, analytics, CSV export, live queue, and demo seeder |
+| `scheduling.js` | Transactional slot validation, booking, two-way rescheduling, partial-day blocks, reminders, and admin records |
+| `accounts.js` | Account migrations, student self-registration, admin account governance, and audit log |
+| `checkin.js` | Faculty-only arrival review/confirmation, QR pass endpoint, and student-number lookup |
+| `storage.js` | Dual database adapter (`better-sqlite3` for local SQLite; `pg` / `PGlite` for PostgreSQL) |
+| `backups.js`, `postgres-backups.js`, `postgres-transfer.js` | Verified SQLite and compressed PostgreSQL backup/export/import utilities |
+| `sqlite-schema.js`, `deploy/postgres-schema.sql` | Local SQLite schema and hosted PostgreSQL 18 schema |
+| `public/` | Active frontend (`index.html`, `manifest.webmanifest`, `sw.js`, `offline.html`, `css/`, `js/`, `images/`) |
+| `scripts/` | CLI tools (`setup-admin.js`, `build-netlify.js`, `restore-backup.js`, `migrate-postgres.js`, `restore-postgres.js`) |
+| `tests/` | Automated test suites (`integration.test.js`, `workflows.test.js`, `postgres.test.js`, `checkin-window.test.js`, `pwa.test.js`, `deployment.test.js`, `netlify.test.js`) |
+| `docs/` | Project documentation, ERD/architecture, deployment guides, test reports, and evaluation kit |
 
-## Files and configuration
+*Legacy root `index.html` and `style.css` have been removed; only `public/` is served by the application.*
 
-- `server.js`: Express API, sessions, analytics, check-in, queue, and demo seed.
-- `checkin.js`: faculty-only arrival review, confirmation, appointment passes and manual student-number lookup.
-- `public/js/consultation-pass.js`: consultation passes and optional camera/manual arrival workflow.
-- `public/js/portal-header.js`, `public/css/portal-header.css`: logged-in header, notification dropdown and collapsible sidebar.
-- `scheduling.js`: shared availability validation, transactional booking/rescheduling, partial-day blocks, reminder worker, appointment history, and administrator record search.
-- `public/js/workflow-screens.js`, `public/css/workflows.css`: appointment, rescheduling, availability, calendar and record screens.
-- `accounts.js`: account migration, registration, administrator APIs, and audit logging.
-- `public/js/account-screens.js`: student registration and administrator screens.
-- `scripts/setup-admin.js`: first-administrator setup command.
-- `public/index.html`, `public/js/app.js`, `public/css/style.css`: active frontend.
-- `scheduler.db`: SQLite application data. The adjacent WAL/SHM files are managed by SQLite.
-- `sessions.db`: persistent login sessions; created automatically.
-- `.session-secret`: random local session secret; created automatically. Keep this private.
-- `tests/integration.test.js`, `tests/workflows.test.js`: isolated API and DOM regression tests.
-- `docs/`: user guide, diagrams/data dictionary, deployment guide, evaluation kit and test evidence.
-- `backups/before-admin-registration.db`: database snapshot before adding registration and administration.
-- `backups/before-improvements.db`: complete database snapshot from before these changes. Original source files are also in `backups`.
+---
 
-Environment variables (PowerShell example):
+## Environment Variables & Deployment
+
+### Environment Variables (Local PowerShell Example)
 
 ```powershell
 $env:PORT = '3001'
 npm start
 ```
 
-`DB_PATH` and `SESSION_DB_PATH` override database paths. `SESSION_SECRET` overrides the generated local secret. The application consistently uses Asia/Manila for school dates. Production mode (`NODE_ENV=production`) requires HTTPS for secure session cookies; a same-machine HTTPS reverse proxy can set `TRUST_PROXY=loopback`. Other topologies require a reviewed proxy configuration.
+| Variable | Purpose |
+| :--- | :--- |
+| `PORT` | HTTP port (default: `3000`) |
+| `DB_PATH` / `SESSION_DB_PATH` | Override local SQLite database file paths (defaults: `scheduler.db`, `sessions.db`) |
+| `DATABASE_URL` | PostgreSQL connection string (enables hosted PostgreSQL mode for data and sessions) |
+| `SESSION_SECRET` | Session signing secret (required in production, min 32 chars; auto-generated locally into `.session-secret`) |
+| `PUBLIC_URL` | Public HTTPS origin allowed for same-origin checks and sitemap/robots generation |
+| `TRUST_PROXY` | Set to `loopback` (same-machine reverse proxy) or `1` (single trusted proxy such as Render) |
+| `SEED_DEMO` | Set to `false` to disable sample data seeding (disabled automatically in `NODE_ENV=production`) |
 
-Legacy root `index.html` and `style.css` have been removed; only `public/` is served by the app.
+### Hosted Deployment (Live)
+- **Frontend:** Netlify (`netlify.toml` + `npm run build:netlify`) at https://earnl-it-consultation.netlify.app, proxying `/api/*` to the backend so `HttpOnly`, `Secure` cookies remain first-party.
+- **Backend:** Render (`render.yaml`) running Node.js with `/healthz` health checks.
+- **Database:** Neon PostgreSQL 18 (Singapore region).
+- **Alternative Self-Hosting:** `Dockerfile`, `compose.yaml`, and `deploy/Caddyfile` are included for single-server HTTPS deployment.
 
-## Backups and deployment
+See [Render & Netlify Deployment Guide](docs/RENDER_NETLIFY_DEPLOYMENT.md) and [Deployment & Recovery Guide](docs/DEPLOYMENT.md) for backup/restore and release steps.
 
-Back up SQLite using its backup API, or stop the app cleanly before copying database files. Do not delete WAL files from an active database. Keep backups outside the public directory and preserve the session secret across restarts.
+---
 
-The application includes exact password verification, login throttling, regenerated session IDs on login, persistent expiring sessions, ownership checks, same-origin write checks, HTML escaping, and CSV formula escaping. Password changes revoke the account's other login sessions. There is no external identity provider, password-reset email workflow, or multi-instance deployment configuration yet.
+## Project Documentation
 
-Integration tests use disposable databases and cover registration, account administration, authorization, scheduling, and persistent sessions. DOM tests exercise student signup and the admin sign-in, faculty creation, editing, and search flows. Automated tests do not cover camera hardware or visual browser layout.
-
-
-## Project documentation
-
-- [User guide](docs/USER_GUIDE.md)
-- [System architecture, diagrams, ERD and data dictionary](docs/SYSTEM_DESIGN.md)
-- [Deployment and recovery](docs/DEPLOYMENT.md)
-- [Requirements and validation](docs/REQUIREMENTS_AND_TESTS.md)
-- [User acceptance and evaluation kit](docs/evaluation/EVALUATION_KIT.md)
-
-User evaluation scores and public-hosting evidence require actual stakeholder sessions and deployment. The evaluation kit leaves those results blank.
-
-## Daily consultation tools
-
-Dashboards highlight the next consultation and faculty attendance review. Faculty manage room/office, optional HTTPS meeting links and consultation instructions through My Profile; students see current details throughout the appointment flow. Rejections require an explanatory reason, and booking submission shows a pending-approval receipt. Admin Overview supports verified application backups and download; the guarded offline restore command is documented in docs/DEPLOYMENT.md. School-roster verification remains optional and is not enabled without an institution-provided roster and code distribution process.
-## Phone installation and hosting
-
-The portal now includes phone layouts and a browser-installed app experience. Use the **Install app** button on HTTPS or follow the iPhone/Android instructions in [Hosting and phone installation](docs/HOSTING_AND_PHONE_INSTALL.md). Docker Compose deployment files include persistent SQLite storage and an HTTPS reverse proxy. A hosting account, server and hostname are still needed; no public deployment has been created by these files. Production starts without demo accounts.
-
-For the selected free Netlify + Render setup, see [Render and Netlify deployment](docs/RENDER_NETLIFY_DEPLOYMENT.md). DATABASE_URL enables persistent PostgreSQL accounts, appointments and sessions. The frontend build proxies API requests to Render. Local SQLite remains supported; migration and PostgreSQL restore commands are separate from local SQLite recovery. Actual publishing still requires connected hosting accounts.
-
+- [User Guide](docs/USER_GUIDE.md)
+- [System Architecture, Diagrams, ERD & Data Dictionary](docs/SYSTEM_DESIGN.md)
+- [Deployment & Recovery](docs/DEPLOYMENT.md)
+- [Render & Netlify Deployment Status](docs/RENDER_NETLIFY_DEPLOYMENT.md)
+- [Hosting & Phone Installation (PWA)](docs/HOSTING_AND_PHONE_INSTALL.md)
+- [Requirements & Test Plan](docs/REQUIREMENTS_AND_TESTS.md)
+- [Automated Test Report](docs/TEST_REPORT.md)
+- [User Acceptance & ISO/IEC 25010 Evaluation Kit](docs/evaluation/EVALUATION_KIT.md)
