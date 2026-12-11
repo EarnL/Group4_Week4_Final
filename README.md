@@ -1,4 +1,4 @@
-﻿# DLL Faculty Consultation Hour Scheduler
+# DLL Faculty Consultation Hour Scheduler
 
 A local web application for student appointment requests, faculty office hours, QR check-in, consultation queues, notifications, and private reports.
 
@@ -28,7 +28,7 @@ Fresh installations seed `student@dll.edu.ph` and `faculty@dll.edu.ph`, both wit
 
 ## Student registration
 
-Select **Student → Create an account** on the sign-in page. Enter a student number, full name, course/section, and password; department is optional. Successful signup signs the student in immediately. No email, activation code, or administrator approval is required. Student numbers accept 3–30 letters, digits, or hyphens and cannot be registered twice, including for deactivated accounts. Numbers are self-declared; the system checks format and uniqueness, not official enrollment.
+Select **Student → Create an account** on the sign-in page. Enter a student number, full name, course/section, and password (department is fixed to BSIT). Successful signup signs the student in immediately. No email, activation code, or administrator approval is required. Student numbers accept 3–30 letters, digits, or hyphens and cannot be registered twice, including for deactivated accounts. Numbers are self-declared; the system checks format and uniqueness, not official enrollment.
 
 ## Administration
 
@@ -66,7 +66,7 @@ Faculty Members now offers searchable cards, upcoming availability, and a respon
 4. On the scheduled Manila date, the assigned faculty reviews the QR/code or student-number lookup and confirms arrival.
 5. Faculty start, skip, recall, and complete consultations in the queue. Complete or skip the current consultation before serving another student.
 
-The API supports appointments lasting 15–60 minutes in 15-minute intervals; the current booking screen selects 15-minute appointments. Faculty and student time conflicts are rejected. Terminal appointments cannot be reopened.
+The API and booking screen support appointments lasting 15–60 minutes in 15-minute intervals according to each faculty member’s configured slot duration. Faculty and student time conflicts are rejected. Terminal appointments cannot be reopened.
 
 Reports and CSV exports remain scoped to the signed-in student or faculty member, including when selecting “all.” Administrators can view school-wide reports. Notifications are in-app; no email or SMS service is configured. Approved appointments generate deduplicated reminders within 24 hours and 30 minutes of their start for both parties. Reminders run every 30 seconds while the server is running; the notification badge also refreshes every 30 seconds. Queue screens poll every eight seconds. Slot recommendations use availability rules over the next two weeks.
 
@@ -101,7 +101,7 @@ npm start
 
 `DB_PATH` and `SESSION_DB_PATH` override database paths. `SESSION_SECRET` overrides the generated local secret. The application consistently uses Asia/Manila for school dates. Production mode (`NODE_ENV=production`) requires HTTPS for secure session cookies; a same-machine HTTPS reverse proxy can set `TRUST_PROXY=loopback`. Other topologies require a reviewed proxy configuration.
 
-The root `index.html`, root `style.css`, and empty `database.sqlite` are legacy files and are not served by the app.
+Legacy root `index.html` and `style.css` have been removed; only `public/` is served by the app.
 
 ## Backups and deployment
 

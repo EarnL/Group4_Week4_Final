@@ -10,8 +10,19 @@ function installBackups({ app, db, dbPath, auth }) {
   app.post('/api/admin/backups', auth, admin, async (req, res) => {
     if (running) return res.status(409).json({ error: 'A backup is already running. Please wait.' });running = true;
     const file = `portal-backup-${Date.now()}-${crypto.randomBytes(4).toString('hex')}.db`,temporary = path.join(directory, file + '.pending');
-    try {await db.backup(temporary);const snapshot = new Database(temporary, { readonly: true });try {if (snapshot.pragma('integrity_check', { simple: true }) !== 'ok' || snapshot.pragma('foreign_key_check').length) throw Error('Backup verification failed');} finally {snapshot.close();}fs.renameSync(temporary, path.join(directory, file));await db.prepare("INSERT INTO audit_log(actor_id,action,details) VALUES(?,'backup.created',?)").run(req.user.id, file);res.status(201).set('Cache-Control', 'no-store').json(list().find((x) => x.file === file));}
-    catch (err) {console.error(err);res.status(500).json({ error: 'Unable to complete a verified backup.' });} finally {running = false;}
+    try {
+      await db.backup(temporary);
+      const snapshot = new Database(temporary, { readonly: true });
+      try {if (snapshot.pragma('integrity_check', { simple: true }) !== 'ok' || snapshot.pragma('foreign_key_check').length) throw Error('Backup verification failed');} finally {snapshot.close();}
+      fs.renameSync(temporary, path.join(directory, file));
+      await db.prepare("INSERT INTO audit_log(actor_id,action,details) VALUES(?,'backup.created',?)").run(req.user.id, file);
+      for (const old of list().slice(5)) { try { fs.unlinkSync(path.join(directory, old.file)); } catch {} }
+      res.status(201).set('Cache-Control', 'no-store').json(list().find((x) => x.file === file));
+    }
+    catch (err) {
+      try { if (fs.existsSync(temporary)) fs.unlinkSync(temporary); } catch {}
+      console.error(err);res.status(500).json({ error: 'Unable to complete a verified backup.' });
+    } finally {running = false;}
   });
   app.get('/api/admin/backups/:file/download', auth, admin, (req, res) => {if (!valid(req.params.file) || !fs.existsSync(path.join(directory, req.params.file))) return res.status(404).json({ error: 'Backup not found' });res.set('Cache-Control', 'no-store');res.download(path.join(directory, req.params.file), req.params.file);});
 }

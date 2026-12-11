@@ -1,4 +1,4 @@
-window.createWorkflowScreens = function({api,escapeHtml:e,openModal,closeModal,toast,navigate,currentUser,showQRPassModal}) {
+window.createWorkflowScreens = function({api,escapeHtml:e,openModal,closeModal,toast,navigate,currentUser,showQRPassModal,loadNotifCount}) {
   const $=s=>document.querySelector(s);
   const DAYS=['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'];
   const statuses=['pending','approved','checked-in','completed','cancelled','rejected','no-show'];
@@ -41,24 +41,32 @@ window.createWorkflowScreens = function({api,escapeHtml:e,openModal,closeModal,t
     if(!faculty&&['approved','checked-in'].includes(a.status)&&a.checkin_code)result.push(['qr','Show QR pass']);
     return result;
   }
-  function rowActions(a) {const list=actions(a);return `<div class="wf-row-actions"><button class="btn btn-outline btn-sm" data-wf-view="${a.id}">Details</button>${list.length?`<select aria-label="Actions for appointment ${a.id}" data-wf-action="${a.id}"><option value="">Actions…</option>${list.map(([value,label])=>`<option value="${value}">${label}</option>`).join('')}</select>`:''}</div>`;}
+  function rowActions(a) {
+    const list=actions(a), faculty=currentUser().role==='faculty';
+    const quick = faculty && a.status==='pending'
+      ? `<button class="btn btn-success btn-sm wf-quick-btn" data-wf-quick="approve" data-wf-id="${a.id}" type="button">Approve</button><button class="btn btn-outline btn-sm wf-quick-btn danger" data-wf-quick="reject" data-wf-id="${a.id}" type="button">Reject</button>`
+      : '';
+    return `<div class="wf-row-actions">${quick}<button class="btn btn-outline btn-sm" data-wf-view="${a.id}">Details</button>${list.length?`<select aria-label="Actions for appointment ${a.id}" data-wf-action="${a.id}"><option value="">Actions…</option>${list.map(([value,label])=>`<option value="${value}">${label}</option>`).join('')}</select>`:''}</div>`;
+  }
   function bindActions(root,appointments,refresh) {
     root.querySelectorAll('[data-wf-view]').forEach(b=>b.onclick=()=>showDetails(appointments.find(a=>a.id===Number(b.dataset.wfView)),refresh));
+    root.querySelectorAll('[data-wf-quick]').forEach(b=>b.onclick=()=>handleAction(b.dataset.wfQuick,appointments.find(a=>a.id===Number(b.dataset.wfId)),refresh));
     root.querySelectorAll('[data-wf-action]').forEach(select=>select.onchange=()=>{const action=select.value;select.value='';if(action)handleAction(action,appointments.find(a=>a.id===Number(select.dataset.wfAction)),refresh);});
   }
   async function handleAction(action,a,refresh) {
     if(action==='qr')return showQRPassModal(a);
     if(action==='reschedule')return rescheduleDialog(a,refresh);
-    const descriptions={approve:['Approve appointment','Confirm this consultation request.'],reject:['Reject appointment','Let the student know why this request cannot be accommodated.'],cancel:['Cancel appointment','The appointment history will be kept and the other person will be notified.'],missed:['Mark appointment as missed','Use this when the student did not attend the scheduled consultation.'],complete:['Complete consultation','Mark this consultation as completed.']};
+    const descriptions={approve:['Approve appointment','Confirm this consultation request.'],reject:['Reject appointment','Let the student know why this request cannot be accommodated.'],cancel:['Cancel appointment','The appointment history will be kept and the other person will be notified.'],missed:['Mark appointment as missed','Use this when the student did not attend the scheduled consultation.'],complete:['Complete consultation','Mark this consultation as completed and optionally add summary notes for the student.']};
     const [title,description]=descriptions[action],reasonRequired=['cancel','reject'].includes(action)&&currentUser().role==='faculty';
-    openModal(title,`<form id="wf-dialog-form" class="account-form"><div class="wf-dialog-summary"><strong>${e(a.student_name||a.faculty_name||'Consultation')}</strong><p>${e(formatDate(a.date))} · ${e(a.time_slot)}–${e(a.end_time)}</p></div><p class="account-form-intro">${description}</p>${action==='reject'?`<div class="rejection-choices">${['Schedule conflict','Please choose another available time','Please clarify the consultation purpose'].map(reason=>`<button type="button" data-reject-reason="${e(reason)}">${e(reason)}</button>`).join('')}</div>`:''}${action!=='complete'?`<div class="field"><label for="wf-action-reason">${reasonRequired?(action==='reject'?'Rejection reason':'Cancellation reason'):'Note (optional)'}</label><textarea id="wf-action-reason" name="reason" maxlength="2000" rows="3" ${reasonRequired?'required':''}></textarea></div>`:''}${dialogError}</form>`,footer(title));
+    const fieldLabel = action==='complete' ? 'Consultation summary / action items (optional)' : reasonRequired ? (action==='reject'?'Rejection reason':'Cancellation reason') : 'Note (optional)';
+    openModal(title,`<form id="wf-dialog-form" class="account-form"><div class="wf-dialog-summary"><strong>${e(a.student_name||a.faculty_name||'Consultation')}</strong><p>${e(formatDate(a.date))} · ${e(a.time_slot)}–${e(a.end_time)}</p></div><p class="account-form-intro">${description}</p>${action==='reject'?`<div class="rejection-choices">${['Schedule conflict','Please choose another available time','Please clarify the consultation purpose'].map(reason=>`<button type="button" data-reject-reason="${e(reason)}">${e(reason)}</button>`).join('')}</div>`:''}<div class="field"><label for="wf-action-reason">${fieldLabel}</label><textarea id="wf-action-reason" name="reason" maxlength="2000" rows="3" ${reasonRequired?'required':''}></textarea></div>${dialogError}</form>`,footer(title));
     document.querySelectorAll('[data-reject-reason]').forEach(b=>b.onclick=()=>{$('#wf-action-reason').value=b.dataset.rejectReason;$('#wf-action-reason').focus();});
     wireForm(async form=>{
       const status={approve:'approved',reject:'rejected',cancel:'cancelled',missed:'no-show',complete:'completed'}[action];
       const reason=form.get('reason')||'';
-      if(action==='complete')await api('/api/queue/'+a.id,{method:'PUT',body:{action:'complete'}});
+      if(action==='complete')await api('/api/queue/'+a.id,{method:'PUT',body:{action:'complete',...(reason.trim()?{notes:reason.trim()}:{})}});
       else await api('/api/appointments/'+a.id,{method:'PUT',body:{status,reason,...(currentUser().role==='faculty'?{faculty_remarks:reason}:{})}});
-      toast('Appointment '+labels[status].toLowerCase()+'.','success');await refresh();
+      toast('Appointment '+labels[status].toLowerCase()+'.','success');loadNotifCount?.();await refresh();
     });
   }
   async function rescheduleDialog(a,refresh) {
@@ -66,7 +74,10 @@ window.createWorkflowScreens = function({api,escapeHtml:e,openModal,closeModal,t
     openModal(currentUser().role==='student'?'Request a new consultation time':'Propose a new consultation time',`<form id="wf-dialog-form" class="account-form"><div class="wf-dialog-summary"><span class="account-eyebrow">CURRENT BOOKING</span><strong>${e(formatDate(a.date))} · ${e(a.time_slot)}–${e(a.end_time)}</strong><p>Your original booking stays in place until the other person accepts.</p></div><div class="account-form-grid"><div class="field"><label for="wf-reschedule-date">New date</label><input id="wf-reschedule-date" name="date" type="date" min="${today()}" value="${initial}" required></div><div class="field"><label for="wf-reschedule-slot">Available slot</label><select id="wf-reschedule-slot" name="slot" required disabled><option value="">Loading slots…</option></select></div></div><p id="wf-slot-help" class="wf-field-help">Choose an available time from the faculty’s consultation hours.</p><div class="field"><label for="wf-reschedule-reason">Reason for rescheduling</label><textarea id="wf-reschedule-reason" name="reason" rows="3" maxlength="2000" placeholder="Let the other person know why you need a different time." required></textarea></div>${dialogError}</form>`,footer('Send request'));
     let requestVersion=0;
     const loadSlots=async()=>{
-      const version=++requestVersion,select=$('#wf-reschedule-slot'),date=$('#wf-reschedule-date').value;select.disabled=true;$('#wf-dialog-save').disabled=true;
+      const version=++requestVersion,select=$('#wf-reschedule-slot'),date=$('#wf-reschedule-date').value;
+      $('#wf-dialog-error')?.classList.add('hidden');
+      select.disabled=true;$('#wf-dialog-save').disabled=true;
+      if(!date){select.innerHTML='<option value="">Choose a date first</option>';$('#wf-slot-help').textContent='Pick a new date to see open consultation times.';return;}
       try{
         const slots=await api(`/api/faculty/${a.faculty_id}/slots?date=${encodeURIComponent(date)}&exclude_appointment_id=${a.id}`);
         if(version!==requestVersion||!select.isConnected)return;
@@ -76,28 +87,40 @@ window.createWorkflowScreens = function({api,escapeHtml:e,openModal,closeModal,t
       }catch(err){if(version===requestVersion&&select.isConnected)displayError(err);}
     };
     $('#wf-reschedule-date').onchange=loadSlots;
-    wireForm(async form=>{const [start,end]=String(form.get('slot')||'').split('|');if(!start||!end)throw Error('Choose an available consultation slot.');await api(`/api/appointments/${a.id}/reschedule`,{method:'POST',body:{date:form.get('date'),time_slot:start,end_time:end,reason:form.get('reason')}});toast('Reschedule request sent. Your original booking is still reserved.','success');await refresh();});
+    wireForm(async form=>{const [start,end]=String(form.get('slot')||'').split('|');if(!start||!end)throw Error('Choose an available consultation slot.');await api(`/api/appointments/${a.id}/reschedule`,{method:'POST',body:{date:form.get('date'),time_slot:start,end_time:end,reason:form.get('reason')}});toast('Reschedule request sent. Your original booking is still reserved.','success');loadNotifCount?.();await refresh();});
     await loadSlots();
   }
   function replyDialog(request,action,refresh) {
     const title={approve:'Accept new time',reject:'Decline reschedule',withdraw:'Withdraw request'}[action];
     openModal(title,`<form id="wf-dialog-form" class="account-form"><div class="wf-dialog-summary"><strong>${e(formatDate(request.proposed_date))} · ${e(request.proposed_start)}–${e(request.proposed_end)}</strong><p>Replacing ${e(formatDate(request.original_date))}, ${e(request.original_start)}–${e(request.original_end)}</p></div><p class="account-form-intro">${action==='approve'?'The new slot will be checked for conflicts before your booking is changed.':'Your original booking stays unchanged.'}</p><div class="field"><label for="wf-reply-note">Note (optional)</label><textarea id="wf-reply-note" name="note" maxlength="2000" rows="2"></textarea></div>${dialogError}</form>`,footer(title));
-    wireForm(async form=>{await api('/api/reschedules/'+request.id,{method:'PUT',body:{action,note:form.get('note')}});toast('Reschedule request updated.','success');await refresh();});
+    wireForm(async form=>{await api('/api/reschedules/'+request.id,{method:'PUT',body:{action,note:form.get('note')}});toast('Reschedule request updated.','success');loadNotifCount?.();await refresh();});
   }
+  const formatTimestamp=ts=>{if(!ts)return '';try{const iso=typeof ts==='string'&&!ts.includes('T')?ts.replace(' ','T')+'+08:00':ts;const d=new Date(iso);return isNaN(d.getTime())?String(ts):d.toLocaleString('en-PH',{timeZone:'Asia/Manila',dateStyle:'medium',timeStyle:'short'});}catch{return String(ts);}};
+  let detailRequestId=0;
   async function showDetails(a,refresh=async()=>{}) {
+    const reqId=++detailRequestId;
+    openModal('Loading appointment…','<p class="pass-notice">Loading appointment details…</p>','<button type="button" class="btn btn-outline" id="wf-detail-loading-close">Close</button>');
+    $('#wf-detail-loading-close').onclick=closeModal;
     try{
       const history=await api('/api/appointments/'+a.id+'/history');
-      const eventLabels={created:'Appointment requested',approved:'Appointment approved',rejected:'Appointment rejected',cancelled:'Appointment cancelled','no-show':'Marked as missed',completed:'Consultation completed',remarks_updated:'Remarks updated',reschedule_requested:'New time proposed',reschedule_approved:'Reschedule accepted',reschedule_rejected:'Reschedule declined',reschedule_withdrawn:'Request withdrawn',queue_start:'Consultation started',queue_complete:'Consultation completed',queue_skip:'Turn skipped',queue_recall:'Returned to queue'};
-      openModal('Appointment #'+a.id,`<div class="wf-detail-heading">${badge(a.status)}<span>${e(formatDate(a.date))} · ${e(a.time_slot)}–${e(a.end_time)}</span></div><div class="wf-detail-facts"><div><span>${currentUser().role==='student'?'Faculty':'Student'}</span><strong>${e(a.student_name||a.faculty_name||'Consultation')}</strong></div>${a.faculty_name&&a.student_name?`<div><span>Faculty</span><strong>${e(a.faculty_name)}</strong></div>`:''}<div><span>Consultation purpose</span><p>${e(a.purpose)}</p></div>${a.remarks?`<div><span>Student note</span><p>${e(a.remarks)}</p></div>`:''}${a.faculty_remarks?`<div><span>Faculty note</span><p>${e(a.faculty_remarks)}</p></div>`:''}${history.appointment.cancel_reason?`<div><span>Cancellation reason</span><p>${e(history.appointment.cancel_reason)}</p></div>`:''}</div>${window.consultationVenue(history.appointment,e)}<h4 class="wf-section-heading">Rescheduling history</h4>${history.reschedules.length?history.reschedules.map(r=>`<div class="wf-history-card"><strong>${e(r.proposed_date)} · ${e(r.proposed_start)}–${e(r.proposed_end)}</strong><span class="wf-request-status">${e(r.status)}</span><p>${e(r.reason)}</p><small>Proposed by ${e(r.requested_by_name)}${r.response_note?' · '+e(r.response_note):''}</small></div>`).join(''):'<p class="account-muted">No rescheduling requests.</p>'}<h4 class="wf-section-heading">Activity</h4><div class="wf-timeline">${history.events.length?history.events.map(event=>`<div><i></i><div><strong>${e(eventLabels[event.action]||'Appointment updated')}</strong><p>${e(event.actor_name||'System')} · ${e(event.created_at)}</p>${event.details.reason?`<small>${e(event.details.reason)}</small>`:''}</div></div>`).join(''):'<p class="account-muted">No changes recorded since activity tracking was introduced.</p>'}</div><div class="wf-detail-actions">${rowActions(a)}</div>`,`<button type="button" class="btn btn-outline" id="wf-detail-close">Close</button>`);
+      if(reqId!==detailRequestId||!$('#modal-overlay')||$('#modal-overlay').classList.contains('hidden'))return;
+      const item={...a,...history.appointment};
+      const eventLabels={created:'Appointment requested',approved:'Appointment approved',rejected:'Appointment rejected',cancelled:'Appointment cancelled','no-show':'Marked as missed',completed:'Consultation completed',checked_in:'Arrival confirmed',instructions_updated:'Consultation instructions updated',remarks_updated:'Remarks updated',reschedule_requested:'New time proposed',reschedule_approved:'Reschedule accepted',reschedule_rejected:'Reschedule declined',reschedule_withdrawn:'Request withdrawn',queue_start:'Consultation started',queue_complete:'Consultation completed',queue_skip:'Turn skipped',queue_recall:'Returned to queue'};
+      const detailFooter = ['approved','checked-in'].includes(item.status)
+        ? `<button type="button" class="btn btn-outline" id="wf-detail-ics">Add to Calendar (.ics)</button><button type="button" class="btn btn-outline" id="wf-detail-close">Close</button>`
+        : `<button type="button" class="btn btn-outline" id="wf-detail-close">Close</button>`;
+      openModal('Appointment #'+item.id,`<div class="wf-detail-heading">${badge(item.status)}<span>${e(formatDate(item.date))} · ${e(item.time_slot)}–${e(item.end_time)}</span></div><div class="wf-detail-facts"><div><span>${currentUser().role==='student'?'Faculty':'Student'}</span><strong>${e(currentUser().role==='student'?(item.faculty_name||'Consultation'):(item.student_name||'Consultation'))}</strong></div>${item.faculty_name&&item.student_name&&currentUser().role!=='student'?`<div><span>Faculty</span><strong>${e(item.faculty_name)}</strong></div>`:''}<div><span>Consultation purpose</span><p>${e(item.purpose)}</p></div>${item.remarks?`<div><span>Student note</span><p>${e(item.remarks)}</p></div>`:''}${item.faculty_remarks?`<div><span>Faculty note / summary</span><p>${e(item.faculty_remarks)}</p></div>`:''}${item.cancel_reason?`<div><span>Cancellation reason</span><p>${e(item.cancel_reason)}</p></div>`:''}</div>${window.consultationVenue(item,e)}<h4 class="wf-section-heading">Rescheduling history</h4>${history.reschedules.length?history.reschedules.map(r=>`<div class="wf-history-card"><strong>${e(r.proposed_date)} · ${e(r.proposed_start)}–${e(r.proposed_end)}</strong><span class="wf-request-status">${e(r.status)}</span><p>${e(r.reason)}</p><small>Proposed by ${e(r.requested_by_name)}${r.response_note?' · '+e(r.response_note):''}</small></div>`).join(''):'<p class="account-muted">No rescheduling requests.</p>'}<h4 class="wf-section-heading">Activity</h4><div class="wf-timeline">${history.events.length?history.events.map(event=>{const detailNote=event.details.reason||event.details.notes||event.details.late_reason||event.details.note;return `<div><i></i><div><strong>${e(eventLabels[event.action]||'Appointment updated')}</strong><p>${e(event.actor_name||'System')} · ${e(formatTimestamp(event.created_at))}</p>${detailNote?`<small>${e(detailNote)}</small>`:''}</div></div>`;}).join(''):'<p class="account-muted">No changes recorded since activity tracking was introduced.</p>'}</div><div class="wf-detail-actions">${rowActions(item)}</div>`,detailFooter);
+      $('#wf-detail-ics')?.addEventListener('click',()=>window.downloadAppointmentIcs?.(item));
       $('#wf-detail-close').onclick=closeModal;
       // Hide the redundant Details button inside its own dialog.
-      $('#modal-body [data-wf-view]')?.remove();bindActions($('#modal-body'),[a],refresh);
-    }catch(err){toast(err.message,'error');}
+      $('#modal-body [data-wf-view]')?.remove();bindActions($('#modal-body'),[item],refresh);
+    }catch(err){if(reqId===detailRequestId){closeModal();toast(err.message,'error');}}
   }
   async function renderAppointments(el) {
-    loading(el);
+    loading(el);const marker=el.firstElementChild;
     try{
       const [appointments,requests]=await Promise.all([api('/api/appointments'),api('/api/reschedules')]);
+      if(!el.isConnected||!el.contains(marker)||!currentUser())return;
       const faculty=currentUser().role==='faculty',pending=requests.filter(r=>r.status==='pending'),incoming=pending.filter(r=>r.requested_by!==currentUser().id);
       const refresh=()=>renderAppointments(el);
       el.innerHTML=header(faculty?'FACULTY WORKSPACE':'YOUR CONSULTATIONS',faculty?'Appointment requests':'My appointments',faculty?'Review requests, coordinate new times, and keep every consultation on track.':'Keep track of your bookings and make room for changes.',faculty?`<button class="btn btn-outline" id="wf-open-calendar">Open calendar</button>`:`<button class="btn btn-primary" id="wf-book-new">+ Book Consultation</button>`)+`
@@ -110,16 +133,17 @@ window.createWorkflowScreens = function({api,escapeHtml:e,openModal,closeModal,t
         const q=$('#wf-appointment-search').value.trim().toLowerCase(),status=$('#wf-appointment-status').value,from=$('#wf-appointment-from').value,to=$('#wf-appointment-to').value;
         const rows=appointments.filter(a=>(!status||a.status===status)&&(!from||a.date>=from)&&(!to||a.date<=to)&&[a.student_name,a.faculty_name,a.purpose,a.remarks,a.faculty_remarks,a.sid].some(v=>String(v||'').toLowerCase().includes(q)));
         $('#wf-appointment-count').textContent=rows.length+' appointment'+(rows.length===1?'':'s');
-        $('#wf-appointments-table').innerHTML=rows.length?`<div class="table-wrapper"><table class="data-table wf-table"><thead><tr><th>${faculty?'Student':'Faculty'}</th><th>Date & time</th><th>Purpose</th><th>Status</th><th>Manage</th></tr></thead><tbody>${rows.map(a=>`<tr><td><strong>${e(faculty?a.student_name:a.faculty_name)}</strong><small>${e(faculty?a.student_course||a.sid||'':a.faculty_dept||'')}</small></td><td><strong>${e(formatDate(a.date))}</strong><small>${e(a.time_slot)}–${e(a.end_time)}</small></td><td class="wf-purpose">${e(a.purpose)}${pending.some(r=>r.appointment_id===a.id)?'<small class="wf-pending-note">Reschedule pending</small>':''}</td><td>${badge(a.status)}</td><td>${rowActions(a)}</td></tr>`).join('')}</tbody></table></div>`:empty('No appointments found','Try another filter or book a new consultation.');
+        $('#wf-appointments-table').innerHTML=rows.length?`<div class="table-wrapper"><table class="data-table wf-table"><thead><tr><th>${faculty?'Student':'Faculty'}</th><th>Date & time</th><th>Purpose</th><th>Status</th><th>Manage</th></tr></thead><tbody>${rows.map(a=>`<tr><td data-label="${faculty?'Student':'Faculty'}"><strong>${e(faculty?a.student_name:a.faculty_name)}</strong><small>${e(faculty?a.student_course||a.sid||'':a.faculty_dept||'')}</small></td><td data-label="Date & time"><strong>${e(formatDate(a.date))}</strong><small>${e(a.time_slot)}–${e(a.end_time)}</small></td><td data-label="Purpose" class="wf-purpose">${e(a.purpose)}${pending.some(r=>r.appointment_id===a.id)?'<small class="wf-pending-note">Reschedule pending</small>':''}</td><td data-label="Status">${badge(a.status)}</td><td data-label="Manage">${rowActions(a)}</td></tr>`).join('')}</tbody></table></div>`:empty('No appointments found',faculty?'Try another filter or check back when students send requests.':'Try another filter or book a new consultation.');
         bindActions($('#wf-appointments-table'),appointments,refresh);
       };
       $('#wf-appointment-search').oninput=table;for(const id of ['status','from','to'])$('#wf-appointment-'+id).onchange=table;table();
-    }catch(err){error(el,err,()=>renderAppointments(el));}
+    }catch(err){if(el.isConnected&&el.contains(marker))error(el,err,()=>renderAppointments(el));}
   }
   async function renderAvailability(el) {
-    loading(el);
+    loading(el);const marker=el.firstElementChild;
     try{
       const [schedules,blocks]=await Promise.all([api('/api/schedule'),api('/api/blocked-dates')]);
+      if(!el.isConnected||!el.contains(marker)||!currentUser())return;
       const refresh=()=>renderAvailability(el),recurring=schedules.filter(s=>!s.specific_date),dated=schedules.filter(s=>s.specific_date);
       el.innerHTML=header('PLAN YOUR TIME','Consultation availability','Set a regular rhythm, add extra hours, and protect time when you’re unavailable.',`<button class="btn btn-outline" id="wf-block-time">Block availability</button><button class="btn btn-primary" id="wf-add-hours">+ Add consultation hours</button>`)+`
       <div class="wf-summary-strip"><span><strong>${recurring.length}</strong> weekly windows</span><span><strong>${dated.length}</strong> date-specific windows</span><span><strong>${blocks.filter(b=>b.date>=today()).length}</strong> upcoming blocks</span></div>
@@ -140,12 +164,13 @@ window.createWorkflowScreens = function({api,escapeHtml:e,openModal,closeModal,t
       el.querySelectorAll('[data-edit-hours]').forEach(b=>b.onclick=()=>hoursDialog(schedules.find(s=>s.id===Number(b.dataset.editHours))));
       el.querySelectorAll('[data-remove-hours]').forEach(b=>b.onclick=()=>remove('/api/schedule/'+b.dataset.removeHours,'Remove consultation hours','Existing appointments must be resolved before removing the hours that cover them.'));
       el.querySelectorAll('[data-remove-block]').forEach(b=>b.onclick=()=>remove('/api/blocked-dates/'+b.dataset.removeBlock,'Remove availability block','This period will become bookable again if it falls within your consultation hours.'));
-    }catch(err){error(el,err,()=>renderAvailability(el));}
+    }catch(err){if(el.isConnected&&el.contains(marker))error(el,err,()=>renderAvailability(el));}
   }
   async function renderCalendar(el) {
-    loading(el);let view='week',anchor=today();
+    loading(el);const marker=el.firstElementChild;let view=window.innerWidth<=700?'day':'week',anchor=today();
     try{
       let [appointments,schedules,blocks]=await Promise.all([api('/api/appointments'),api('/api/schedule'),api('/api/blocked-dates')]);
+      if(!el.isConnected||!el.contains(marker)||!currentUser())return;
       const refresh=async()=>{[appointments,schedules,blocks]=await Promise.all([api('/api/appointments'),api('/api/schedule'),api('/api/blocked-dates')]);render();};
       const onDate=d=>appointments.filter(a=>a.date===d).sort((a,b)=>a.time_slot.localeCompare(b.time_slot));
       const availableOn=d=>schedules.filter(s=>s.specific_date?s.specific_date===d:s.day_of_week===dateObject(d).getUTCDay());
@@ -174,30 +199,36 @@ window.createWorkflowScreens = function({api,escapeHtml:e,openModal,closeModal,t
         $('#wf-calendar-availability').onclick=()=>navigate('fac-availability');
       }
       render();
-    }catch(err){error(el,err,()=>renderCalendar(el));}
+    }catch(err){if(el.isConnected&&el.contains(marker))error(el,err,()=>renderCalendar(el));}
   }
   async function renderRecords(el) {
-    loading(el);
+    loading(el);const marker=el.firstElementChild;
     try{
-      const faculty=(await api('/api/admin/users')).filter(u=>u.role==='faculty');let page=1,version=0;
-      el.innerHTML=header('CAMPUS-WIDE MONITORING','Appointment records','One searchable record of every consultation, including cancellations and missed appointments.',`<button class="btn btn-outline" id="wf-records-analytics">View analytics</button><button class="btn btn-primary" id="wf-records-export">↓ Export CSV</button>`)+`
+      const faculty=(await api('/api/admin/users')).filter(u=>u.role==='faculty');
+      if(!el.isConnected||!el.contains(marker)||!currentUser())return;
+      let page=1,version=0;
+      el.innerHTML=header('BSIT DEPARTMENT MONITORING','Appointment records','One searchable record of every consultation, including cancellations and missed appointments.',`<button class="btn btn-outline" id="wf-records-analytics">View analytics</button><button class="btn btn-primary" id="wf-records-export">↓ Export CSV</button>`)+`
       <section class="card wf-table-card"><form id="wf-record-filters"><div class="account-toolbar"><label class="account-search"><span aria-hidden="true">⌕</span><input id="wf-record-search" aria-label="Search appointment records" placeholder="Search student, student number, faculty, or purpose…" maxlength="100"></label><select id="wf-record-faculty" aria-label="Filter records by faculty"><option value="all">All faculty</option>${faculty.map(f=>`<option value="${f.id}">${e(f.name)}${f.is_active?'':' (deactivated)'}</option>`).join('')}</select><select id="wf-record-status" aria-label="Filter records by status">${options()}</select></div><div class="wf-record-date-bar"><label>From <input type="date" id="wf-record-from"></label><label>To <input type="date" id="wf-record-to"></label><button type="submit" class="btn btn-outline btn-sm">Apply filters</button><button type="button" id="wf-record-reset" class="account-text-button">Reset</button></div></form><div class="account-table-meta"><span id="wf-record-count">Loading records…</span><span>All appointment statuses included</span></div><div id="wf-record-table"></div><div class="wf-pagination"><button id="wf-record-prev" class="btn btn-outline btn-sm">← Previous</button><span id="wf-record-page"></span><button id="wf-record-next" class="btn btn-outline btn-sm">Next →</button></div></section>`;
       const params=()=>new URLSearchParams({q:$('#wf-record-search').value.trim(),faculty_id:$('#wf-record-faculty').value,status:$('#wf-record-status').value,start_date:$('#wf-record-from').value,end_date:$('#wf-record-to').value});
       const load=async()=>{
-        const current=++version,p=params();p.set('page',page);$('#wf-record-table').setAttribute('aria-busy','true');
+        const tableHost=$('#wf-record-table');if(!tableHost||!el.isConnected)return;
+        const current=++version,p=params();p.set('page',page);tableHost.setAttribute('aria-busy','true');
+        $('#wf-record-prev').disabled=true;$('#wf-record-next').disabled=true;
         try{
-          const data=await api('/api/admin/appointments?'+p);if(current!==version)return;
-          $('#wf-record-count').textContent=data.total+' matching appointment'+(data.total===1?'':'s');$('#wf-record-page').textContent=`Page ${data.page} of ${Math.max(1,Math.ceil(data.total/data.page_size))}`;$('#wf-record-prev').disabled=page<=1;$('#wf-record-next').disabled=page*data.page_size>=data.total;
-          $('#wf-record-table').innerHTML=data.appointments.length?`<div class="table-wrapper"><table class="data-table wf-table"><thead><tr><th>Reference</th><th>Student</th><th>Faculty</th><th>Date & time</th><th>Purpose</th><th>Status</th><th></th></tr></thead><tbody>${data.appointments.map(a=>`<tr><td class="account-muted">#${a.id}</td><td><strong>${e(a.student_name)}</strong><small>${e(a.sid||'')} · ${e(a.student_course||'')}</small></td><td><strong>${e(a.faculty_name)}</strong><small>${e(a.faculty_dept||'')}</small></td><td><strong>${e(formatDate(a.date))}</strong><small>${a.time_slot}–${a.end_time}</small></td><td class="wf-purpose">${e(a.purpose)}</td><td>${badge(a.status)}</td><td><button class="btn btn-outline btn-sm" data-wf-view="${a.id}">Details</button></td></tr>`).join('')}</tbody></table></div>`:empty('No matching records','Try a different date range, faculty member, or status.');bindActions($('#wf-record-table'),data.appointments,load);
-        }catch(err){if(current===version)$('#wf-record-table').innerHTML=`<div class="wf-empty" role="alert"><p>${e(err.message)}</p></div>`;}finally{$('#wf-record-table')?.removeAttribute('aria-busy');}
+          const data=await api('/api/admin/appointments?'+p);if(current!==version||!tableHost.isConnected)return;
+          const totalPages=Math.max(1,Math.ceil(data.total/data.page_size));page=Math.max(1,Math.min(page,totalPages));
+          $('#wf-record-count').textContent=data.total+' matching appointment'+(data.total===1?'':'s');$('#wf-record-page').textContent=`Page ${data.page} of ${totalPages}`;$('#wf-record-prev').disabled=page<=1;$('#wf-record-next').disabled=page*data.page_size>=data.total;
+          tableHost.innerHTML=data.appointments.length?`<div class="table-wrapper"><table class="data-table wf-table"><thead><tr><th>Reference</th><th>Student</th><th>Faculty</th><th>Date & time</th><th>Purpose</th><th>Status</th><th></th></tr></thead><tbody>${data.appointments.map(a=>`<tr><td data-label="Reference" class="account-muted">#${a.id}</td><td data-label="Student"><strong>${e(a.student_name)}</strong><small>${e(a.sid||'')} · ${e(a.student_course||'')}</small></td><td data-label="Faculty"><strong>${e(a.faculty_name)}</strong><small>${e(a.faculty_dept||'')}</small></td><td data-label="Date & time"><strong>${e(formatDate(a.date))}</strong><small>${a.time_slot}–${a.end_time}</small></td><td data-label="Purpose" class="wf-purpose">${e(a.purpose)}</td><td data-label="Status">${badge(a.status)}</td><td data-label="Actions"><button class="btn btn-outline btn-sm" data-wf-view="${a.id}">Details</button></td></tr>`).join('')}</tbody></table></div>`:empty('No matching records','Try a different date range, faculty member, or status.');bindActions(tableHost,data.appointments,load);
+        }catch(err){if(current===version&&tableHost.isConnected)tableHost.innerHTML=`<div class="wf-empty" role="alert"><p>${e(err.message)}</p></div>`;}finally{if(tableHost.isConnected)tableHost.removeAttribute('aria-busy');}
       };
       $('#wf-record-filters').onsubmit=event=>{event.preventDefault();page=1;load();};
       for(const id of ['faculty','status','from','to'])$('#wf-record-'+id).onchange=()=>{page=1;load();};
       let searchTimer;$('#wf-record-search').oninput=()=>{clearTimeout(searchTimer);searchTimer=setTimeout(()=>{if($('#wf-record-table')){page=1;load();}},250);};
-      $('#wf-record-prev').onclick=()=>{page--;load();};$('#wf-record-next').onclick=()=>{page++;load();};
+      $('#wf-record-prev').onclick=()=>{if(page>1){page--;load();}};
+      $('#wf-record-next').onclick=()=>{page++;load();};
       $('#wf-record-reset').onclick=()=>{$('#wf-record-filters').reset();page=1;load();};
       $('#wf-records-export').onclick=()=>{window.location.href='/api/analytics/export?'+params();};$('#wf-records-analytics').onclick=()=>navigate('analytics');await load();
-    }catch(err){error(el,err,()=>renderRecords(el));}
+    }catch(err){if(el.isConnected&&el.contains(marker))error(el,err,()=>renderRecords(el));}
   }
   return {renderAppointments,renderAvailability,renderCalendar,renderRecords,showDetails,rescheduleDialog};
 };

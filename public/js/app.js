@@ -10,6 +10,11 @@
   let currentPage = '';
   let unreadNotifs = 0;
   let queueTimer = null;
+  let bookingSlotTimer = null;
+  let bookingDocClickCleanup = null;
+  let lastStudentQueueStatus = null;
+  let queueAlertsEnabled = false;
+  try { queueAlertsEnabled = localStorage.getItem('dll_queue_alerts') === 'true'; } catch {}
 
   // ── Helpers ────────────────────────────────────────────────
   const $ = s => document.querySelector(s);
@@ -27,48 +32,159 @@
       .replace(/'/g, '&#39;');
   }
 
+  function formatManilaDateTime(ts) {
+    if (!ts) return '';
+    try {
+      const iso = typeof ts === 'string' && !ts.includes('T') ? ts.replace(' ', 'T') + '+08:00' : ts;
+      const d = new Date(iso);
+      if (isNaN(d.getTime())) return String(ts);
+      return d.toLocaleString('en-PH', { timeZone: 'Asia/Manila', dateStyle: 'medium', timeStyle: 'short' });
+    } catch { return String(ts); }
+  }
+
+  function manilaToday() {
+    return new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Manila' });
+  }
+
+  function downloadAppointmentIcs(a) {
+    if (!a || !a.date || !a.time_slot || !a.end_time) return;
+    const toUtcStamp = (d, t) => new Date(`${d}T${t}:00+08:00`).toISOString().replace(/[-:]/g, '').replace(/\.\d+Z$/, 'Z');
+    const esc = s => String(s || '').replace(/\\/g, '\\\\').replace(/\r\n|\r|\n/g, '\\n').replace(/,/g, '\\,').replace(/;/g, '\\;');
+    const summary = `Consultation: ${a.faculty_name || a.student_name || 'DLL IT Consultation'}`;
+    const descParts = [
+      a.purpose ? `Purpose: ${a.purpose}` : '',
+      a.faculty_name ? `Faculty: ${a.faculty_name}` : '',
+      a.student_name ? `Student: ${a.student_name}` : '',
+      a.meeting_link ? `Meeting Link: ${a.meeting_link}` : '',
+      a.consultation_instructions ? `Instructions: ${a.consultation_instructions}` : ''
+    ].filter(Boolean).map(esc).join('\\n');
+    const nowUtc = new Date().toISOString().replace(/[-:]/g, '').replace(/\.\d+Z$/, 'Z');
+    const ics = [
+      'BEGIN:VCALENDAR',
+      'VERSION:2.0',
+      'PRODID:-//DLL IT Consultation Portal//EN',
+      'CALSCALE:GREGORIAN',
+      'BEGIN:VEVENT',
+      `UID:dll-consult-${a.id || Date.now()}@dll.edu.ph`,
+      `DTSTAMP:${nowUtc}`,
+      `DTSTART:${toUtcStamp(a.date, a.time_slot)}`,
+      `DTEND:${toUtcStamp(a.date, a.end_time)}`,
+      `SUMMARY:${esc(summary)}`,
+      `DESCRIPTION:${descParts}`,
+      a.consultation_location ? `LOCATION:${esc(a.consultation_location)}` : '',
+      'END:VEVENT',
+      'END:VCALENDAR'
+    ].filter(Boolean).join('\r\n');
+    const blob = new Blob([ics], { type: 'text/calendar;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `DLL_Consultation_${a.date}_${a.time_slot.replace(':', '')}.ics`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    toast('Calendar invite (.ics) downloaded.', 'success');
+  }
+  window.downloadAppointmentIcs = downloadAppointmentIcs;
+
+  function playQueueChime() {
+    try {
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      if (!AudioCtx) return;
+      const ctx = new AudioCtx();
+      [523.25, 659.25].forEach((freq, i) => {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.value = freq;
+        gain.gain.setValueAtTime(0.001, ctx.currentTime + i * 0.14);
+        gain.gain.exponentialRampToValueAtTime(0.12, ctx.currentTime + i * 0.14 + 0.03);
+        gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + i * 0.14 + 0.28);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(ctx.currentTime + i * 0.14);
+        osc.stop(ctx.currentTime + i * 0.14 + 0.3);
+      });
+      setTimeout(() => { try { ctx.close(); } catch {} }, 750);
+    } catch {}
+  }
+
   function formatQueueTime(ts) {
     if (!ts) return '—';
     try {
-      const d = new Date(typeof ts === 'string' ? ts.replace(' ', 'T') : ts);
-      if (isNaN(d.getTime())) return ts;
-      return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+      const iso = typeof ts === 'string' && !ts.includes('T') ? ts.replace(' ', 'T') + '+08:00' : ts;
+      const d = new Date(iso);
+      if (isNaN(d.getTime())) return escapeHtml(String(ts));
+      return d.toLocaleTimeString('en-PH', { timeZone: 'Asia/Manila', hour: '2-digit', minute: '2-digit' });
     } catch(e) {
-      return ts;
+      return escapeHtml(String(ts));
     }
   }
 
-  function getDefaultAvatar(role = 'student') {
-    return '/images/default-avatar.png';
-  }
-
-  function getUserAvatarSrc(avatarUrl, role = 'student') {
-    if (avatarUrl && typeof avatarUrl === 'string' && avatarUrl.trim() !== '') {
-      return avatarUrl;
+  // CSP-safe delegated image fallback (replaces inline onerror handlers)
+  document.addEventListener('error', e => {
+    const img = e.target;
+    if (!img || img.tagName !== 'IMG') return;
+    if (img.dataset.fallbackSrc && img.getAttribute('src') !== img.dataset.fallbackSrc) {
+      img.setAttribute('src', img.dataset.fallbackSrc);
+      img.removeAttribute('data-fallback-src');
+    } else if (img.dataset.fallbackNext === 'true') {
+      img.hidden = true;
+      if (img.nextElementSibling) img.nextElementSibling.hidden = false;
     }
-    return '/images/default-avatar.png';
-  }
+  }, true);
 
   function renderAvatarImg(avatarUrl, name = 'User', role = 'student', extraClasses = '', extraStyle = '') {
     const defaultSrc = '/images/default-avatar.png';
     const src = (avatarUrl && typeof avatarUrl === 'string' && avatarUrl.trim() !== '') ? avatarUrl : defaultSrc;
-    return `<img src="${escapeHtml(src)}" alt="${escapeHtml(name)}" class="${extraClasses}" style="${extraStyle}" onerror="this.onerror=null;this.src='${defaultSrc}';">`;
+    return `<img src="${escapeHtml(src)}" alt="${escapeHtml(name)}" class="${escapeHtml(extraClasses)}" style="${escapeHtml(extraStyle)}" data-fallback-src="${defaultSrc}">`;
+  }
+
+  let handlingSessionExpiry = false;
+  function handleSessionExpired() {
+    if (handlingSessionExpiry || !currentUser) return;
+    handlingSessionExpiry = true;
+    clearInterval(notificationTimer); notificationTimer = null;
+    portalHeader.destroy(); closeModal();
+    if (queueTimer) { clearInterval(queueTimer); queueTimer = null; }
+    if (bookingSlotTimer) { clearInterval(bookingSlotTimer); bookingSlotTimer = null; }
+    if (bookingDocClickCleanup) { bookingDocClickCleanup(); bookingDocClickCleanup = null; }
+    currentUser = null;
+    showLoginPage();
+    toast('Your session has expired. Please sign in again.', 'error');
+    setTimeout(() => { handlingSessionExpiry = false; }, 1000);
   }
 
   async function api(url, opts = {}) {
-    const res = await fetch(url, {
-      headers: { 'Content-Type': 'application/json' },
-      ...opts,
-      body: opts.body ? JSON.stringify(opts.body) : undefined,
-    });
+    let res;
+    try {
+      res = await fetch(url, {
+        headers: { 'Content-Type': 'application/json' },
+        ...opts,
+        body: opts.body ? JSON.stringify(opts.body) : undefined,
+      });
+    } catch {
+      const err = new Error('Unable to reach the server. Check your internet connection and try again.');
+      err.network = true;
+      throw err;
+    }
     const data = await res.json().catch(() => ({}));
-    if (!res.ok) { const error=new Error(data.error || 'Request failed'); error.details=data; throw error; }
+    if (!res.ok) {
+      if (res.status === 401 && currentUser && !url.startsWith('/api/login') && !url.startsWith('/api/me')) {
+        handleSessionExpired();
+      }
+      const error = new Error(data.error || 'Request failed');
+      error.status = res.status;
+      error.details = data;
+      throw error;
+    }
     return data;
   }
 
   const accountScreens = window.createAccountScreens({api,escapeHtml,openModal,closeModal,toast,navigate,currentUser:()=>currentUser,onRegistered:result=>{ if(result.sign_in_required) {accountScreens.showSignIn();$('#login-email').value=result.user.student_id;toast('Account created. Sign in with your new password.','success');} else {currentUser=result.user;$('#register-form').reset();accountScreens.showSignIn();enterApp();toast('Welcome! Your student account is ready.','success');}}});
 
-  const workflowScreens=window.createWorkflowScreens({api,escapeHtml,openModal,closeModal,toast,navigate,currentUser:()=>currentUser,showQRPassModal});
+  const workflowScreens=window.createWorkflowScreens({api,escapeHtml,openModal,closeModal,toast,navigate,currentUser:()=>currentUser,showQRPassModal,loadNotifCount});
   const portalHeader=window.createPortalHeader({api,escapeHtml,navigate,currentUser:()=>currentUser,onOpenNotification:openNotification});
   const consultationOverview=window.createConsultationOverview({escapeHtml,navigate,showPass:showQRPassModal,showDetails:(a,refresh)=>workflowScreens.showDetails(a,refresh)});
   let notificationTimer=null;
@@ -77,27 +193,65 @@
   function toast(message, type = 'info') {
     const el = document.createElement('div');
     el.className = `toast ${type}`;
-    el.innerHTML = `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${
+    el.setAttribute('role', type === 'error' ? 'alert' : 'status');
+    el.innerHTML = `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${
       type === 'success' ? '<path d="M22 11.08V12a10 10 0 11-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/>' :
       type === 'error'   ? '<circle cx="12" cy="12" r="10"/><line x1="15" y1="9" x2="9" y2="15"/><line x1="9" y1="9" x2="15" y2="15"/>' :
       '<circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/>'
     }</svg><span>${escapeHtml(message)}</span>`;
     $('#toast-container').appendChild(el);
-    setTimeout(() => { el.classList.add('out'); setTimeout(() => el.remove(), 300); }, 3000);
+    const duration = type === 'error' ? 5000 : 3500;
+    let timer = setTimeout(dismiss, duration);
+    function dismiss() { el.classList.add('out'); setTimeout(() => el.remove(), 300); }
+    el.addEventListener('mouseenter', () => clearTimeout(timer));
+    el.addEventListener('mouseleave', () => { timer = setTimeout(dismiss, 1800); });
   }
 
   // ── Modal ──────────────────────────────────────────────────
-  let modalCleanup=null;
+  let modalCleanup = null;
+  let modalLastFocus = null;
+  function modalFocusable() {
+    return [...$('#modal-box').querySelectorAll('button:not([disabled]), [href], input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])')];
+  }
   function openModal(title, bodyHtml, footerHtml = '') {
-    if(modalCleanup){const cleanup=modalCleanup;modalCleanup=null;cleanup();}
+    const wasHidden = $('#modal-overlay').classList.contains('hidden');
+    if (wasHidden) modalLastFocus = document.activeElement;
+    if (modalCleanup) { const cleanup = modalCleanup; modalCleanup = null; cleanup(); }
     $('#modal-title').textContent = title;
     $('#modal-body').innerHTML = bodyHtml;
     $('#modal-footer').innerHTML = footerHtml;
     $('#modal-overlay').classList.remove('hidden');
+    document.body.classList.add('modal-open');
+    const first = modalFocusable().find(el => el.id !== 'modal-close') || $('#modal-close');
+    if (first && typeof first.focus === 'function') first.focus();
   }
-  function closeModal() { if(modalCleanup){const cleanup=modalCleanup;modalCleanup=null;cleanup();} $('#modal-overlay').classList.add('hidden'); }
+  function closeModal() {
+    if (modalCleanup) { const cleanup = modalCleanup; modalCleanup = null; cleanup(); }
+    $('#modal-overlay').classList.add('hidden');
+    document.body.classList.remove('modal-open', 'printing-modal');
+    const prev = modalLastFocus; modalLastFocus = null;
+    if (prev && prev.isConnected && typeof prev.focus === 'function') prev.focus();
+  }
   $('#modal-close').addEventListener('click', closeModal);
   $('#modal-overlay').addEventListener('click', e => { if (e.target === $('#modal-overlay')) closeModal(); });
+  document.addEventListener('keydown', e => {
+    if ($('#modal-overlay').classList.contains('hidden')) return;
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      closeModal();
+      return;
+    }
+    if (e.key === 'Tab') {
+      const items = modalFocusable();
+      if (!items.length) return;
+      const first = items[0], last = items[items.length - 1];
+      if (e.shiftKey && (document.activeElement === first || !$('#modal-box').contains(document.activeElement))) {
+        e.preventDefault(); last.focus();
+      } else if (!e.shiftKey && (document.activeElement === last || !$('#modal-box').contains(document.activeElement))) {
+        e.preventDefault(); first.focus();
+      }
+    }
+  });
 
   // ── QR Pass Modal (Student) ────────────────────────────────
   const consultationPass=window.createConsultationPass({api,escapeHtml,openModal,closeModal,toast,onCleanup:fn=>{modalCleanup=fn;},loadNotifCount});
@@ -127,7 +281,11 @@
 
   $$('.role-tab').forEach(btn => btn.addEventListener('click', () => {
     loginRole = btn.dataset.role;
-    $$('.role-tab').forEach(b => b.classList.toggle('active', b === btn));
+    $$('.role-tab').forEach(b => {
+      const isActive = b === btn;
+      b.classList.toggle('active', isActive);
+      b.setAttribute('aria-selected', String(isActive));
+    });
     updateLoginLabels();
     $('#login-error')?.classList.add('hidden');
   }));
@@ -137,6 +295,8 @@
     const inp = $('#login-password');
     const show = inp.type === 'password';
     inp.type = show ? 'text' : 'password';
+    $('#toggle-pwd').setAttribute('aria-pressed', String(show));
+    $('#toggle-pwd').setAttribute('aria-label', show ? 'Hide password' : 'Show password');
     $('#toggle-pwd .eye-open').classList.toggle('hidden', show);
     $('#toggle-pwd .eye-closed').classList.toggle('hidden', !show);
   });
@@ -153,6 +313,8 @@
     if (!emailVal || !pwdVal) {
       errBox.textContent = loginRole === 'student'
         ? 'Please enter your Student ID/email and password.'
+        : loginRole === 'admin'
+        ? 'Please enter your administrator username and password.'
         : 'Please enter your Faculty ID/email and password.';
       errBox.classList.remove('hidden');
       return;
@@ -168,11 +330,14 @@
         email: emailVal,
         password: pwdVal,
         role: loginRole,
+        remember: Boolean($('#remember-me')?.checked),
       }});
 
       if (!user || user.role !== loginRole) {
         throw new Error(loginRole === 'student'
           ? 'Invalid student credentials. Please check your Student ID/email and password.'
+          : loginRole === 'admin'
+          ? 'Invalid administrator username or password.'
           : 'Invalid faculty credentials. Please check your Faculty ID/email and password.');
       }
 
@@ -194,7 +359,10 @@
     $('#login-page').classList.add('hidden');
     $('#app').classList.remove('hidden');
     buildSidebar();
-    navigate(currentUser.role === 'admin' ? 'admin-dashboard' : currentUser.role === 'student' ? 'dashboard' : 'faculty-dashboard');
+    const hashPage = window.location.hash.startsWith('#page/') ? window.location.hash.slice(6) : '';
+    const defaultPage = currentUser.role === 'admin' ? 'admin-dashboard' : currentUser.role === 'student' ? 'dashboard' : 'faculty-dashboard';
+    const initialPage = NAV[currentUser.role]?.some(x => x.id === hashPage) ? hashPage : defaultPage;
+    navigate(initialPage);
     loadNotifCount();
   }
 
@@ -202,8 +370,15 @@
     clearInterval(notificationTimer);notificationTimer=null;
     portalHeader.destroy();closeModal();
     if (queueTimer) { clearInterval(queueTimer); queueTimer = null; }
+    if (bookingSlotTimer) { clearInterval(bookingSlotTimer); bookingSlotTimer = null; }
+    if (bookingDocClickCleanup) { bookingDocClickCleanup(); bookingDocClickCleanup = null; }
+    lastStudentQueueStatus = null;
     await api('/api/logout', { method: 'POST' }).catch(() => {});
-    if (currentUser) { localStorage.removeItem('dll_student_queue_'+currentUser.id); localStorage.removeItem('dll_faculty_queue_'+currentUser.id); }
+    if (currentUser) {
+      localStorage.removeItem('dll_student_queue_'+currentUser.id);
+      localStorage.removeItem('dll_fac_queue_'+currentUser.id);
+      localStorage.removeItem('dll_faculty_queue_'+currentUser.id);
+    }
     currentUser = null;
     $('#app').classList.add('hidden');
     $('#login-page').classList.add('hidden');
@@ -250,12 +425,41 @@
     showLoginPage();
   }
   window.addEventListener('hashchange', () => {
+    if (currentUser) {
+      if (window.location.hash.startsWith('#page/')) {
+        const target = window.location.hash.slice(6);
+        if (target && target !== currentPage && NAV[currentUser.role]?.some(x => x.id === target)) {
+          navigate(target, false);
+        }
+      }
+      return;
+    }
     if (window.location.hash === '#login') {
       showLoginPage();
     } else if (window.location.hash === '' || window.location.hash === '#') {
-      if (!currentUser) showLandingPage();
+      showLandingPage();
     }
   });
+
+  // Network offline/online indicator
+  function updateConnectionBanner() {
+    let banner = $('#offline-status-banner');
+    if (navigator.onLine === false) {
+      if (!banner) {
+        banner = document.createElement('div');
+        banner.id = 'offline-status-banner';
+        banner.className = 'offline-banner';
+        banner.setAttribute('role', 'status');
+        banner.textContent = 'You appear to be offline. Live schedules, bookings, and check-ins require an internet connection.';
+        document.body.prepend(banner);
+      }
+    } else if (banner) {
+      banner.remove();
+      toast('Connection restored.', 'success');
+    }
+  }
+  window.addEventListener('offline', updateConnectionBanner);
+  window.addEventListener('online', updateConnectionBanner);
 
   // Check session on load
   (async () => {
@@ -278,10 +482,10 @@
       { id: 'book',            label: 'Book Consultation',   icon: 'M12 4v16m8-8H4' },
       { id: 'appointments',    label: 'My Appointments',     icon: 'M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2' },
       { id: 'queue',           label: 'Consultation Queue',  icon: 'M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0zm6 3a2 2 0 11-4 0 2 2 0 014 0zM7 10a2 2 0 11-4 0 2 2 0 014 0z' },
-      { id: 'directory',       label: 'Faculty Members',    icon: 'M17 21v-2a4 4 0 00-4-4H5a4 4 0 00-4-4v2M23 21v-2a4 4 0 00-3-3.87M16 3.13a4 4 0 010 7.75' },
+      { id: 'directory',       label: 'Faculty Members',    icon: 'M17 21v-2a4 4 0 00-4-4H5a4 4 0 00-4 4v2M23 21v-2a4 4 0 00-3-3.87M16 3.13a4 4 0 010 7.75' },
       { id: 'analytics',       label: 'Analytics Dashboard', icon: 'M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z' },
       { id: 'notifications',   label: 'Notifications',       icon: 'M18 8A6 6 0 006 8c0 7-3 9-3 9h18s-3-2-3-9M13.73 21a2 2 0 01-3.46 0', badge: true },
-      { id: 'profile',         label: 'Profile',             icon: 'M20 21v-2a4 4 0 00-4-4H8a4 4 0 00-4-4v2M12 3a4 4 0 100 8 4 4 0 000-8' },
+      { id: 'profile',         label: 'Profile',             icon: 'M20 21v-2a4 4 0 00-4-4H8a4 4 0 00-4 4v2M12 3a4 4 0 100 8 4 4 0 000-8' },
     ],
     faculty: [
       { id: 'faculty-dashboard', label: 'Dashboard',            icon: 'M3 12l2-2m0 0l7-7 7 7M5 10v10a1 1 0 001 1h3m10-11l2 2m-2-2v10a1 1 0 01-1 1h-3m-4 0h4' },
@@ -292,7 +496,7 @@
       { id: 'fac-students',     label: 'My Students',           icon: 'M12 4.354a4 4 0 110 5.292M15 21H3v-1a6 6 0 0112 0v1zm0 0h6v-1a6 6 0 00-9-5.197M13 7a4 4 0 11-8 0 4 4 0 018 0z' },
       { id: 'analytics',        label: 'Analytics Dashboard',   icon: 'M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z' },
       { id: 'notifications',    label: 'Notifications',         icon: 'M18 8A6 6 0 006 8c0 7-3 9-3 9h18s-3-2-3-9M13.73 21a2 2 0 01-3.46 0', badge: true },
-      { id: 'profile',          label: 'Profile',               icon: 'M20 21v-2a4 4 0 00-4-4H8a4 4 0 00-4-4v2M12 3a4 4 0 100 8 4 4 0 000-8' },
+      { id: 'profile',          label: 'Profile',               icon: 'M20 21v-2a4 4 0 00-4-4H8a4 4 0 00-4 4v2M12 3a4 4 0 100 8 4 4 0 000-8' },
     ]
   };
 
@@ -347,13 +551,28 @@
   function closeSidebar() { portalHeader.closeSidebar(); }
 
   // ── Router ─────────────────────────────────────────────────
-  function navigate(page) {
+  function navigate(page, updateHash = true) {
+    if (!currentUser) return;
     if (queueTimer && page !== 'queue' && page !== 'fac-queue') {
       clearInterval(queueTimer);
       queueTimer = null;
     }
+    if (bookingSlotTimer && page !== 'book') {
+      clearInterval(bookingSlotTimer);
+      bookingSlotTimer = null;
+    }
+    if (bookingDocClickCleanup && page !== 'book') {
+      bookingDocClickCleanup();
+      bookingDocClickCleanup = null;
+    }
     if (!NAV[currentUser.role]?.some(x=>x.id===page)) return;
     currentPage = page;
+    if (updateHash) {
+      const nextHash = `#page/${page}`;
+      if (window.location.hash !== nextHash) {
+        try { window.history.replaceState(null, '', nextHash); } catch {}
+      }
+    }
     portalHeader.setPage(NAV[currentUser.role].find(x=>x.id===page)?.label||page);
     closeSidebar();
     $$('.sidebar-link[data-page]').forEach(a => {const active=a.dataset.page===page;a.classList.toggle('active',active);if(active)a.setAttribute('aria-current','page');else a.removeAttribute('aria-current');});
@@ -439,8 +658,9 @@
   }
 
   async function openNotification(notification) {
-    if (!notification?.id) return;
+    if (!notification?.id || !currentUser) return;
     if (!notification.is_read) await api(`/api/notifications/${notification.id}/read`, { method: 'PUT' });
+    if (!currentUser) return;
     const destination=notificationDestination(notification);
     navigate(destination);
     loadNotifCount();
@@ -450,7 +670,7 @@
       if (currentUser.role==='admin') appointment=(await api(`/api/appointments/${notification.related_id}/history`)).appointment;
       else appointment=(await api('/api/appointments')).find(a=>Number(a.id)===Number(notification.related_id));
     } catch (err) { toast('The related consultation is no longer available.','error'); return; }
-    if (!appointment) { toast('The related consultation is no longer available.','error'); return; }
+    if (!currentUser || !appointment) { toast('The related consultation is no longer available.','error'); return; }
     whenPageReady(destination,()=>workflowScreens.showDetails(appointment,()=>renderPage(destination)));
   }
 
@@ -471,7 +691,7 @@
         <div class="page-header">
           <div>
             <h1>Welcome back, ${escapeHtml(currentUser.name.split(' ')[0])}!</h1>
-            <p>${new Date().toLocaleDateString('en-US', {weekday:'long',year:'numeric',month:'long',day:'numeric'})}</p>
+            <p>${new Date().toLocaleDateString('en-PH', {timeZone:'Asia/Manila',weekday:'long',year:'numeric',month:'long',day:'numeric'})} · Philippine Time</p>
           </div>
           <div style="display:flex;gap:0.5rem;flex-wrap:wrap">
             <button class="btn btn-outline" id="goto-student-queue">
@@ -530,21 +750,32 @@
   // ── Book Consultation (With Smart Time-Slot Recommendation) ──
   async function renderBookConsultation(el) {
     el.innerHTML = '<p style="color:var(--text-light)">Loading faculty…</p>';
-    const faculty = await api('/api/faculty');
+    let faculty;
+    try {
+      faculty = await api('/api/faculty');
+    } catch (err) {
+      el.innerHTML = `<div class="card wf-empty"><h3>Couldn’t load faculty list</h3><p role="alert">${escapeHtml(err.message)}</p><button class="btn btn-outline" id="book-retry">Try again</button></div>`;
+      $('#book-retry')?.addEventListener('click', () => renderBookConsultation(el));
+      return;
+    }
+    if (!currentUser || currentPage !== 'book' || !el.isConnected) return;
 
     const seed=directoryBookingSeed; directoryBookingSeed=null;
     let selectedFac = seed ? faculty.find(f=>f.id===seed.faculty.id) || null : null;
     let selectedDate = selectedFac ? seed.date : '';
     let selectedSlot = selectedFac ? seed.slot : null;
-    let calMonth = new Date().getMonth();
-    let calYear = new Date().getFullYear();
-    let cachedRec = null;
+    let activeStep = selectedFac ? (selectedDate ? (selectedSlot ? 4 : 3) : 2) : 1;
+    const todayStrInit = manilaToday();
+    let calYear = Number(todayStrInit.slice(0, 4));
+    let calMonth = Number(todayStrInit.slice(5, 7)) - 1;
+
+    function clearBookingTimers() {
+      if (bookingSlotTimer) { clearInterval(bookingSlotTimer); bookingSlotTimer = null; }
+      if (bookingDocClickCleanup) { bookingDocClickCleanup(); bookingDocClickCleanup = null; }
+    }
 
     function currentStep() {
-      if (!selectedFac) return 1;
-      if (!selectedDate) return 2;
-      if (!selectedSlot) return 3;
-      return 4;
+      return activeStep;
     }
 
     function renderSteps() {
@@ -576,7 +807,7 @@
         <div style="margin-bottom:1.25rem">
           <div class="search-box-wrapper search-medium">
             <svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
-            <input type="text" placeholder="Search faculty by name, department, or specialization…" id="book-fac-search" class="search-input" autocomplete="off">
+            <input type="text" placeholder="Search faculty by name, department, or specialization…" id="book-fac-search" class="search-input" aria-label="Search faculty" autocomplete="off">
           </div>
         </div>
         <div id="book-fac-grid" class="grid-3"></div>
@@ -617,7 +848,7 @@
 
         $$('.pick-fac').forEach(b => b.addEventListener('click', async () => {
           selectedFac = faculty.find(f => f.id === Number(b.dataset.id));
-          cachedRec = null;
+          activeStep = 2;
           render();
         }));
       }
@@ -626,14 +857,12 @@
       $('#book-fac-search')?.addEventListener('input', e => updatePickerGrid(e.target.value));
     }
 
-    let timePickerInterval = null;
-
     async function renderDatePicker(area) {
-      if (timePickerInterval) { clearInterval(timePickerInterval); timePickerInterval = null; }
+      clearBookingTimers();
 
-      const today = new Date();
-      const currentYear = today.getFullYear();
-      const currentMonth = today.getMonth();
+      const todayStr = manilaToday();
+      const currentYear = Number(todayStr.slice(0, 4));
+      const currentMonth = Number(todayStr.slice(5, 7)) - 1;
 
       // Guard: strictly disallow viewing months prior to current month
       if (calYear < currentYear || (calYear === currentYear && calMonth < currentMonth)) {
@@ -642,24 +871,29 @@
       }
 
       const isCurrentMonth = (calYear === currentYear && calMonth === currentMonth);
-      const first = new Date(calYear, calMonth, 1);
-      const startDay = first.getDay();
-      const daysInMonth = new Date(calYear, calMonth + 1, 0).getDate();
-      const monthName = first.toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
+      const first = new Date(Date.UTC(calYear, calMonth, 1, 12));
+      const startDay = first.getUTCDay();
+      const daysInMonth = new Date(Date.UTC(calYear, calMonth + 1, 0, 12)).getUTCDate();
+      const monthName = first.toLocaleDateString('en-US', { month: 'long', year: 'numeric', timeZone: 'UTC' });
 
-      const todayDateOnly = new Date(today.getFullYear(), today.getMonth(), today.getDate());
+      const schedules = selectedFac.schedules || [];
+      const blocked = selectedFac.blocked || [];
+      const dayHasHours = (dateStr, dow) => schedules.some(s => s.specific_date ? s.specific_date === dateStr : s.day_of_week === dow);
+      const dayIsFullBlocked = (dateStr) => blocked.some(b => b.date === dateStr && !b.start_time);
 
       let cells = DAYS_SHORT.map(d => `<div class="cal-head">${d}</div>`).join('');
       for (let i = 0; i < startDay; i++) cells += '<div class="cal-day empty"></div>';
       for (let d = 1; d <= daysInMonth; d++) {
         const dateStr = `${calYear}-${String(calMonth+1).padStart(2,'0')}-${String(d).padStart(2,'0')}`;
-        const dt = new Date(calYear, calMonth, d);
-        const past = dt < todayDateOnly;
-        const weekend = dt.getDay() === 0 || dt.getDay() === 6;
-        const isToday = (calYear === currentYear && calMonth === currentMonth && d === today.getDate());
+        const dow = new Date(dateStr + 'T12:00:00Z').getUTCDay();
+        const past = dateStr < todayStr;
+        const isToday = dateStr === todayStr;
         const sel = dateStr === selectedDate;
+        const fullBlocked = !past && dayIsFullBlocked(dateStr);
+        const hasHours = !past && !fullBlocked && dayHasHours(dateStr, dow);
         const disabled = past;
-        cells += `<div class="cal-day${disabled?' disabled':''}${isToday?' today':''}${sel?' selected':''}" data-date="${dateStr}" ${disabled ? 'aria-disabled="true" style="pointer-events:none;opacity:0.35;cursor:not-allowed"' : ''}>${d}</div>`;
+        const stateTitle = past ? 'Past date' : fullBlocked ? 'Faculty unavailable (blocked)' : hasHours ? 'Consultation hours available' : 'No published consultation hours';
+        cells += `<button type="button" class="cal-day${disabled?' disabled':''}${isToday?' today':''}${sel?' selected':''}${hasHours?' has-hours':''}${fullBlocked?' is-blocked':''}${!past && !hasHours && !fullBlocked?' no-hours':''}" data-date="${dateStr}" title="${stateTitle}" aria-label="${dateStr}, ${stateTitle}" ${disabled ? 'disabled aria-disabled="true"' : ''}><span>${d}</span>${hasHours ? '<i class="cal-dot" aria-hidden="true"></i>' : fullBlocked ? '<i class="cal-dot blocked" aria-hidden="true"></i>' : ''}</button>`;
       }
 
       area.innerHTML = `
@@ -667,27 +901,33 @@
           <h2>Select Date</h2>
           <button class="btn btn-outline btn-sm" id="back-step1">← Back</button>
         </div>
-        <p style="margin-bottom:1rem;font-size:.88rem;color:var(--text-muted)">Faculty: <strong>${escapeHtml(selectedFac.name)}</strong> (${escapeHtml(selectedFac.department)})</p>
+        <p style="margin-bottom:0.85rem;font-size:.88rem;color:var(--text-muted)">Faculty: <strong>${escapeHtml(selectedFac.name)}</strong> (${escapeHtml(selectedFac.department)})</p>
+        ${window.consultationVenue ? window.consultationVenue(selectedFac, escapeHtml) : ''}
 
         <!-- Smart Recommendation Card -->
-        <div id="smart-rec-placeholder">
+        <div id="smart-rec-placeholder" style="margin-top:0.85rem">
           <div style="padding:1rem;background:var(--accent-light);border-radius:var(--radius);font-size:0.85rem;color:var(--accent-hover);margin-bottom:1.25rem">
             Analyzing available consultation hours & finding earliest conflict-free slot…
           </div>
         </div>
 
         <div class="calendar-nav">
-          <button id="cal-prev" ${isCurrentMonth ? 'disabled class="disabled"' : ''} title="${isCurrentMonth ? 'Past months cannot be selected' : 'Previous month'}">
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="15 18 9 12 15 6"/></svg>
+          <button id="cal-prev" type="button" ${isCurrentMonth ? 'disabled class="disabled"' : ''} aria-label="Previous month" title="${isCurrentMonth ? 'Past months cannot be selected' : 'Previous month'}">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><polyline points="15 18 9 12 15 6"/></svg>
           </button>
           <h3>${monthName}</h3>
-          <button id="cal-next" title="Next month">
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="9 18 15 12 9 6"/></svg>
+          <button id="cal-next" type="button" aria-label="Next month" title="Next month">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><polyline points="9 18 15 12 9 6"/></svg>
           </button>
         </div>
-        <div class="cal-grid">${cells}</div>`;
+        <div class="cal-grid">${cells}</div>
+        <div class="cal-legend">
+          <span><i class="cal-dot"></i> Published hours</span>
+          <span><i class="cal-dot blocked"></i> Blocked date</span>
+          <span><i class="cal-dot muted"></i> No hours set</span>
+        </div>`;
 
-      $('#back-step1').addEventListener('click', () => { selectedFac = null; cachedRec = null; render(); });
+      $('#back-step1').addEventListener('click', () => { selectedFac = null; activeStep = 1; render(); });
 
       $('#cal-prev').addEventListener('click', () => {
         if (calYear < currentYear || (calYear === currentYear && calMonth <= currentMonth)) {
@@ -713,13 +953,15 @@
       $$('.cal-day:not(.disabled):not(.empty)').forEach(d => d.addEventListener('click', () => {
         selectedDate = d.dataset.date;
         selectedSlot = null;
+        activeStep = 3;
         render();
       }));
 
       // Fetch and mount Smart Recommendation (always fetch fresh)
+      const requestedFacId = selectedFac.id;
       try {
-        const recData = await api(`/api/faculty/${selectedFac.id}/recommendation`);
-        cachedRec = recData;
+        const recData = await api(`/api/faculty/${requestedFacId}/recommendation`);
+        if (!area.isConnected || currentPage !== 'book' || activeStep !== 2 || selectedFac?.id !== requestedFacId) return;
         const recHolder = $('#smart-rec-placeholder');
         if (recHolder && recData) {
           const rec = recData.recommendation || recData.recommended;
@@ -730,16 +972,16 @@
               <div class="smart-recommendation-card">
                 <div style="flex:1">
                   <div class="smart-rec-header">
-                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg>
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg>
                     <span>Smart Recommendation</span>
                     <span class="smart-rec-badge">Earliest Available</span>
                   </div>
-                  <div class="smart-rec-slot">${rec.day_name}, ${rec.date} · ${rec.time_slot} – ${rec.end_time}</div>
-                  <div class="smart-rec-reason">${rec.reason || 'Earliest available time slot with zero double bookings or schedule conflicts.'}</div>
+                  <div class="smart-rec-slot">${escapeHtml(rec.day_name)}, ${escapeHtml(rec.date)} · ${escapeHtml(rec.time_slot)} – ${escapeHtml(rec.end_time)}</div>
+                  <div class="smart-rec-reason">${escapeHtml(rec.reason || 'Earliest available time slot with zero double bookings or schedule conflicts.')}</div>
                 </div>
                 <div class="smart-rec-actions">
-                  <button class="btn btn-primary" id="btn-book-rec">
-                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="20 6 9 17 4 12"/></svg>
+                  <button class="btn btn-primary" id="btn-book-rec" type="button">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>
                     Book Recommended Slot
                   </button>
                 </div>
@@ -748,8 +990,8 @@
                     <div class="alt-title">Alternative Available Schedules:</div>
                     <div class="alt-chips">
                       ${alts.map(a => `
-                        <button class="alt-chip pick-alt-btn" data-date="${a.date}" data-start="${a.time_slot}" data-end="${a.end_time}">
-                          ${a.day_name.slice(0,3)}, ${a.date.slice(5)} · ${a.time_slot} – ${a.end_time}
+                        <button type="button" class="alt-chip pick-alt-btn" data-date="${escapeHtml(a.date)}" data-start="${escapeHtml(a.time_slot)}" data-end="${escapeHtml(a.end_time)}">
+                          ${escapeHtml(a.day_name.slice(0,3))}, ${escapeHtml(a.date.slice(5))} · ${escapeHtml(a.time_slot)} – ${escapeHtml(a.end_time)}
                         </button>
                       `).join('')}
                     </div>
@@ -761,29 +1003,33 @@
             $('#btn-book-rec')?.addEventListener('click', () => {
               selectedDate = rec.date;
               selectedSlot = { start: rec.time_slot, end: rec.end_time };
+              activeStep = 4;
               render();
             });
 
             $$('.pick-alt-btn').forEach(btn => btn.addEventListener('click', () => {
               selectedDate = btn.dataset.date;
               selectedSlot = { start: btn.dataset.start, end: btn.dataset.end };
+              activeStep = 4;
               render();
             }));
           } else {
             recHolder.innerHTML = `
               <div style="padding:0.75rem 1rem;background:#f8fafc;border:1px solid var(--border);border-radius:var(--radius);font-size:0.83rem;color:var(--text-muted);margin-bottom:1.25rem">
-                ℹ️ No available consultation slots for this faculty member within the upcoming schedule.
+                No available consultation slots for this faculty member within the upcoming schedule.
               </div>
             `;
           }
         }
       } catch (err) {
-        $('#smart-rec-placeholder').innerHTML = '';
+        const recHolder = $('#smart-rec-placeholder');
+        if (recHolder) recHolder.innerHTML = '';
       }
     }
 
     async function renderTimePicker(area) {
-      if (timePickerInterval) { clearInterval(timePickerInterval); timePickerInterval = null; }
+      clearBookingTimers();
+      let hasSlotsOnDate = false;
 
       area.innerHTML = `
         <div class="card-header">
@@ -791,20 +1037,22 @@
           <button class="btn btn-outline btn-sm" id="back-step2">← Back to Calendar</button>
         </div>
         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:1rem;flex-wrap:wrap;gap:.5rem">
-          <p style="margin:0;font-size:.88rem;color:var(--text-muted)">Faculty: <strong>${escapeHtml(selectedFac.name)}</strong> · Selected Date: <strong>${selectedDate}</strong></p>
-          <button class="btn btn-outline btn-sm" id="btn-refresh-slots" style="padding:0.25rem 0.65rem;font-size:0.78rem;display:inline-flex;align-items:center;gap:4px">
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
+          <p style="margin:0;font-size:.88rem;color:var(--text-muted)">Faculty: <strong>${escapeHtml(selectedFac.name)}</strong> · Selected Date: <strong>${escapeHtml(selectedDate)}</strong></p>
+          <button class="btn btn-outline btn-sm" id="btn-refresh-slots" type="button" style="padding:0.25rem 0.65rem;font-size:0.78rem;display:inline-flex;align-items:center;gap:4px">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
             Refresh Availability
           </button>
         </div>
         <div id="slots-view-area">
-          <p style="color:var(--text-light);font-size:0.88rem" id="slot-loader">Loading genuinely available slots…</p>
+          <p style="color:var(--text-muted);font-size:0.88rem" id="slot-loader">Loading genuinely available slots…</p>
         </div>
         <div id="slot-alt-box" style="margin-top:1.25rem"></div>`;
 
       $('#back-step2').addEventListener('click', () => {
-        if (timePickerInterval) { clearInterval(timePickerInterval); timePickerInterval = null; }
+        clearBookingTimers();
         selectedDate = '';
+        selectedSlot = null;
+        activeStep = 2;
         render();
       });
 
@@ -813,10 +1061,12 @@
       });
 
       async function loadAvailableSlots(manualRefresh = false) {
+        const targetFacId = selectedFac?.id;
+        const targetDate = selectedDate;
         try {
-          const slots = await api(`/api/faculty/${selectedFac.id}/slots?date=${selectedDate}`);
+          const slots = await api(`/api/faculty/${targetFacId}/slots?date=${encodeURIComponent(targetDate)}`);
           const viewArea = $('#slots-view-area');
-          if (!viewArea) return;
+          if (!viewArea || !area.isConnected || currentPage !== 'book' || activeStep !== 3 || selectedFac?.id !== targetFacId || selectedDate !== targetDate) return;
 
           $('#slot-loader')?.remove();
 
@@ -827,6 +1077,7 @@
           }
 
           if (slots.length === 0) {
+            hasSlotsOnDate = false;
             viewArea.innerHTML = `
               <div class="empty-state" style="padding:1.5rem;background:#f8fafc;border:1px dashed var(--border);border-radius:var(--radius)">
                 <p style="font-weight:600;color:var(--text);margin-bottom:0.35rem">No available consultation slots for this date.</p>
@@ -839,21 +1090,22 @@
             `;
 
             try {
-              const freshRec = await api(`/api/faculty/${selectedFac.id}/recommendation`);
-              cachedRec = freshRec;
+              const freshRec = await api(`/api/faculty/${targetFacId}/recommendation`);
+              if (!area.isConnected || currentPage !== 'book' || activeStep !== 3) return;
               const alts = [freshRec.recommendation || freshRec.recommended, ...(freshRec.alternatives || [])].filter(Boolean);
               const altCont = $('#timepicker-alts');
               if (altCont) {
                 if (alts.length > 0) {
                   altCont.innerHTML = alts.map(a => `
-                    <button class="alt-chip pick-alt-from-time" data-date="${a.date}" data-start="${a.time_slot}" data-end="${a.end_time}">
-                      ${a.day_name.slice(0,3)}, ${a.date} · ${a.time_slot} – ${a.end_time}
+                    <button type="button" class="alt-chip pick-alt-from-time" data-date="${escapeHtml(a.date)}" data-start="${escapeHtml(a.time_slot)}" data-end="${escapeHtml(a.end_time)}">
+                      ${escapeHtml(a.day_name.slice(0,3))}, ${escapeHtml(a.date)} · ${escapeHtml(a.time_slot)} – ${escapeHtml(a.end_time)}
                     </button>
                   `).join('');
                   $$('.pick-alt-from-time').forEach(b => b.addEventListener('click', () => {
-                    if (timePickerInterval) { clearInterval(timePickerInterval); timePickerInterval = null; }
+                    clearBookingTimers();
                     selectedDate = b.dataset.date;
                     selectedSlot = { start: b.dataset.start, end: b.dataset.end };
+                    activeStep = 4;
                     render();
                   }));
                 } else {
@@ -867,35 +1119,39 @@
             return;
           }
 
+          hasSlotsOnDate = true;
           viewArea.innerHTML = `
             <div class="slots-grid">
               ${slots.map(s => {
                 const isSelected = selectedSlot && selectedSlot.start === s.start;
-                return `<button class="slot-btn${isSelected ? ' selected' : ''}" data-start="${s.start}" data-end="${s.end}">${s.start} – ${s.end}</button>`;
+                return `<button type="button" class="slot-btn${isSelected ? ' selected' : ''}" data-start="${s.start}" data-end="${s.end}" aria-pressed="${isSelected}">${s.start} – ${s.end}</button>`;
               }).join('')}
             </div>
             <div id="continue-btn-holder" style="margin-top:1.25rem">
-              ${selectedSlot ? '<button class="btn btn-primary" id="goto-step4">Continue to Details →</button>' : ''}
+              ${selectedSlot ? '<button type="button" class="btn btn-primary" id="goto-step4">Continue to Details →</button>' : ''}
             </div>
           `;
 
           $$('.slot-btn').forEach(b => b.addEventListener('click', () => {
-            $$('.slot-btn').forEach(x => x.classList.remove('selected'));
+            $$('.slot-btn').forEach(x => { x.classList.remove('selected'); x.setAttribute('aria-pressed', 'false'); });
             b.classList.add('selected');
+            b.setAttribute('aria-pressed', 'true');
             selectedSlot = { start: b.dataset.start, end: b.dataset.end };
 
             const holder = $('#continue-btn-holder');
             if (holder) {
-              holder.innerHTML = '<button class="btn btn-primary" id="goto-step4">Continue to Details →</button>';
+              holder.innerHTML = '<button type="button" class="btn btn-primary" id="goto-step4">Continue to Details →</button>';
               $('#goto-step4').onclick = () => {
-                if (timePickerInterval) { clearInterval(timePickerInterval); timePickerInterval = null; }
+                clearBookingTimers();
+                activeStep = 4;
                 render();
               };
             }
           }));
 
           $('#goto-step4')?.addEventListener('click', () => {
-            if (timePickerInterval) { clearInterval(timePickerInterval); timePickerInterval = null; }
+            clearBookingTimers();
+            activeStep = 4;
             render();
           });
 
@@ -904,25 +1160,26 @@
           }
         } catch (err) {
           const viewArea = $('#slots-view-area');
-          if (viewArea) viewArea.innerHTML = `<p class="error">${escapeHtml(err.message)}</p>`;
+          if (viewArea) viewArea.innerHTML = `<p class="error" role="alert">${escapeHtml(err.message)}</p>`;
         }
       }
 
       await loadAvailableSlots();
 
-      // Real-time polling: refresh available slots every 6 seconds while on time picker
-      timePickerInterval = setInterval(() => {
-        if (currentStep() === 3 && selectedDate) {
-          loadAvailableSlots(false);
-        } else {
-          clearInterval(timePickerInterval);
-          timePickerInterval = null;
-        }
-      }, 6000);
+      // Real-time polling: refresh available slots every 6 seconds while on time picker with open slots
+      if (currentPage === 'book' && activeStep === 3 && area.isConnected) {
+        bookingSlotTimer = setInterval(() => {
+          if (currentPage === 'book' && activeStep === 3 && selectedDate && area.isConnected) {
+            if (hasSlotsOnDate) loadAvailableSlots(false);
+          } else {
+            clearBookingTimers();
+          }
+        }, 6000);
+      }
     }
 
     function renderDetailsForm(area) {
-      if (timePickerInterval) { clearInterval(timePickerInterval); timePickerInterval = null; }
+      clearBookingTimers();
 
       const PREDEFINED_PURPOSES = [
         'Capstone / Project Consultation',
@@ -945,12 +1202,12 @@
 
         <!-- Searchable Combobox for Purpose -->
         <div class="field" style="margin-top:1.25rem">
-          <label for="b-purpose">Purpose of Consultation <span style="color:var(--danger)">*</span></label>
+          <label for="b-purpose">Purpose of Consultation <span style="color:var(--error)">*</span></label>
           <div class="combobox-wrapper" id="purpose-combobox">
             <div class="combobox-input-wrapper">
-              <input type="text" id="b-purpose" class="combobox-input" placeholder="Select or type consultation purpose…" autocomplete="off" required>
-              <button type="button" class="combobox-arrow-btn" id="combobox-toggle" tabindex="-1" aria-label="Toggle purpose options">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <input type="text" id="b-purpose" class="combobox-input" role="combobox" aria-autocomplete="list" aria-controls="combobox-dropdown" aria-expanded="false" maxlength="500" placeholder="Select or type consultation purpose…" autocomplete="off" required>
+              <button type="button" class="combobox-arrow-btn" id="combobox-toggle" aria-label="Toggle purpose options">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                   <polyline points="6 9 12 15 18 9"></polyline>
                 </svg>
               </button>
@@ -962,7 +1219,7 @@
           </small>
         </div>
 
-        <div class="field"><label for="b-remarks">Remarks (optional)</label><textarea id="b-remarks" placeholder="Additional notes or topics to discuss…"></textarea></div>
+        <div class="field"><label for="b-remarks">Remarks (optional)</label><textarea id="b-remarks" maxlength="2000" placeholder="Additional notes or topics to discuss…"></textarea></div>
         <div style="display:flex;justify-content:flex-end;gap:.5rem;margin-top:1rem">
           <button class="btn btn-outline" id="back-step3b">Back</button>
           <button class="btn btn-primary" id="submit-booking">Submit Request</button>
@@ -1109,16 +1366,20 @@
 
       function cleanupListeners() {
         document.removeEventListener('click', onDocClick);
+        bookingDocClickCleanup = null;
       }
+      bookingDocClickCleanup = cleanupListeners;
 
       $('#back-step3').addEventListener('click', () => {
         cleanupListeners();
         selectedSlot = null;
+        activeStep = 3;
         render();
       });
       $('#back-step3b').addEventListener('click', () => {
         cleanupListeners();
         selectedSlot = null;
+        activeStep = 3;
         render();
       });
 
@@ -1135,8 +1396,9 @@
           <div class="detail-row"><span class="detail-label">Date</span><span class="detail-value">${selectedDate}</span></div>
           <div class="detail-row"><span class="detail-label">Time</span><span class="detail-value">${selectedSlot.start} – ${selectedSlot.end}</span></div>
           <div class="detail-row"><span class="detail-label">Purpose</span><span class="detail-value">${escapeHtml(purpose)}</span></div>
-        `, `<button class="btn btn-outline" onclick="document.querySelector('#modal-overlay').classList.add('hidden')">Cancel</button>
+        `, `<button class="btn btn-outline" id="cancel-confirm-book" type="button">Cancel</button>
             <button class="btn btn-primary" id="confirm-book">Confirm</button>`);
+        $('#cancel-confirm-book')?.addEventListener('click', closeModal);
 
         document.getElementById('confirm-book').addEventListener('click', async () => {
           const btn = document.getElementById('confirm-book');
@@ -1150,21 +1412,33 @@
               purpose,
               remarks: $('#b-remarks').value.trim(),
             }});
+            const bookedSnapshot = {
+              id: receipt.id,
+              faculty_name: selectedFac.name,
+              date: selectedDate,
+              time_slot: selectedSlot.start,
+              end_time: selectedSlot.end,
+              purpose,
+              consultation_location: selectedFac.consultation_location,
+              meeting_link: selectedFac.meeting_link,
+              consultation_instructions: selectedFac.consultation_instructions,
+            };
             cleanupListeners();
             closeModal();
-            cachedRec = null;
             navigate('appointments');
-            openModal('Request submitted',`<div class="booking-receipt"><span class="account-eyebrow">REQUEST #${receipt.id}</span><h3>Awaiting faculty approval</h3><p><strong>${escapeHtml(selectedFac.name)}</strong><br>${selectedDate} &middot; ${selectedSlot.start}&ndash;${selectedSlot.end} &middot; Philippine Time</p><p>Your time is requested. Wait for faculty approval before attending.</p></div>${window.consultationVenue(selectedFac,escapeHtml)}`, '<button class="btn btn-primary" id="booking-receipt-view">View my appointment</button>');
-            $('#booking-receipt-view').onclick=()=>{closeModal();navigate('appointments');};
+            openModal('Request submitted',`<div class="booking-receipt"><span class="account-eyebrow">REQUEST #${receipt.id}</span><h3>Awaiting faculty approval</h3><p><strong>${escapeHtml(selectedFac.name)}</strong><br>${escapeHtml(selectedDate)} &middot; ${escapeHtml(selectedSlot.start)}&ndash;${escapeHtml(selectedSlot.end)} &middot; Philippine Time</p><p>Your time is requested. Wait for faculty approval before attending.</p></div>${window.consultationVenue(selectedFac,escapeHtml)}`, '<button class="btn btn-outline" id="booking-receipt-ics" type="button">Add to Calendar (.ics)</button><button class="btn btn-primary" id="booking-receipt-view" type="button">View my appointment</button>');
+            $('#booking-receipt-ics')?.addEventListener('click', () => downloadAppointmentIcs(bookedSnapshot));
+            $('#booking-receipt-view').onclick=()=>{closeModal();};
             loadNotifCount();
           } catch (err) {
             closeModal();
-            cachedRec = null;
-            toast(err.message || 'This time slot is no longer available. Please select another time.', 'error');
-            cleanupListeners();
-            // Return to step 3 and refresh available slots
-            selectedSlot = null;
-            render();
+            toast(err.message || 'Unable to submit your consultation request.', 'error');
+            if (err.status === 409) {
+              cleanupListeners();
+              selectedSlot = null;
+              activeStep = 3;
+              render();
+            }
           }
         });
       });
@@ -1177,23 +1451,21 @@
   async function renderMyAppointments(el) { return workflowScreens.renderAppointments(el); }
 
   async function renderStudentQueue(el) {
-    el.innerHTML = '<p style="color:var(--text-light)">Loading live consultation queue…</p>';
+    el.innerHTML = '<div class="account-loading">Loading live consultation queue…</div>';
     if (queueTimer) { clearInterval(queueTimer); queueTimer = null; }
-
-    const cacheKey = 'dll_student_queue_' + (currentUser ? currentUser.id : 'default');
-    try {
-      const cached = localStorage.getItem(cacheKey);
-      if (cached) renderStudentUI(JSON.parse(cached));
-    } catch(e) {}
+    let hasRendered = false;
 
     async function loadData() {
       try {
         const q = await api('/api/queue');
-        try { localStorage.setItem(cacheKey, JSON.stringify(q)); } catch(e) {}
+        if (!currentUser || currentPage !== 'queue' || !el.isConnected) return;
+        hasRendered = true;
         renderStudentUI(q);
       } catch (err) {
-        if (!el.querySelector('.queue-spotlight-card') && !el.querySelector('.card')) {
-          el.innerHTML = `<div class="empty-state"><p class="error">${escapeHtml(err.message)}</p></div>`;
+        if (!currentUser || currentPage !== 'queue' || !el.isConnected) return;
+        if (!hasRendered) {
+          el.innerHTML = `<div class="card wf-empty"><h3>Unable to load queue</h3><p class="error" role="alert">${escapeHtml(err.message)}</p><button class="btn btn-outline" id="student-queue-retry" type="button">Try again</button></div>`;
+          $('#student-queue-retry')?.addEventListener('click', loadData);
         }
       }
     }
@@ -1206,10 +1478,10 @@
       let statusDesc = '';
       if (item) {
         if (item.queue_status === 'serving') {
-          statusBadge = '<span class="badge serving" style="font-size:0.9rem">● Currently Being Served</span>';
+          statusBadge = '<span class="badge serving" style="font-size:0.9rem">Currently Being Served</span>';
           statusDesc = 'Your consultation is now active! Please proceed to the faculty desk.';
         } else if (item.queue_status === 'next') {
-          statusBadge = '<span class="badge next" style="font-size:0.9rem">● Next in Line</span>';
+          statusBadge = '<span class="badge next" style="font-size:0.9rem">Next in Line</span>';
           statusDesc = 'You are next in line! Please prepare your questions and standby.';
         } else if (item.queue_status === 'skipped') {
           statusBadge = '<span class="badge skipped" style="font-size:0.9rem">Turn Skipped</span>';
@@ -1218,7 +1490,7 @@
           statusBadge = '<span class="badge approved" style="font-size:0.9rem">Awaiting Check-In</span>';
           statusDesc = 'Check in on your appointment date to join the consultation queue.';
         } else if (item.queue_status === 'completed' || item.status === 'completed') {
-          statusBadge = '<span class="badge completed" style="font-size:0.9rem">✓ Completed</span>';
+          statusBadge = '<span class="badge completed" style="font-size:0.9rem">Completed</span>';
           statusDesc = 'Your consultation for today has concluded.';
         } else {
           statusBadge = '<span class="badge waiting" style="font-size:0.9rem">Waiting in Queue</span>';
@@ -1228,13 +1500,35 @@
         }
       }
 
+      if (item) {
+        const currentStateKey = `${item.id}:${item.queue_status}`;
+        if (lastStudentQueueStatus && lastStudentQueueStatus !== currentStateKey && ['next', 'serving'].includes(item.queue_status)) {
+          if (queueAlertsEnabled) {
+            playQueueChime();
+            const alertTitle = item.queue_status === 'serving' ? 'Now Being Served!' : 'You Are Next in Line!';
+            const alertBody = item.queue_status === 'serving'
+              ? `${item.faculty_name} is ready for your consultation.`
+              : `Please standby for your consultation with ${item.faculty_name}.`;
+            toast(alertTitle + ' ' + alertBody, 'success');
+            if ('Notification' in window && Notification.permission === 'granted') {
+              try { new Notification(alertTitle, { body: alertBody, icon: '/images/app-icon-192.png' }); } catch {}
+            }
+          }
+        }
+        lastStudentQueueStatus = currentStateKey;
+      }
+
       el.innerHTML = `
         <div class="page-header">
           <div>
             <h1>Virtual Consultation Queue</h1>
             <p>Real-time queue tracking and attendance status</p>
           </div>
-          <div style="display:flex;gap:0.5rem">
+          <div style="display:flex;gap:0.5rem;flex-wrap:wrap">
+            <button class="btn btn-outline ${queueAlertsEnabled ? 'alert-active' : ''}" id="toggle-queue-alerts" type="button" aria-pressed="${queueAlertsEnabled}">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
+              ${queueAlertsEnabled ? 'Alerts: On' : 'Queue Alerts'}
+            </button>
             <button class="btn btn-outline" id="refresh-queue-btn">
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>
               Refresh
@@ -1325,6 +1619,22 @@
         </div>
       `;
 
+      $('#toggle-queue-alerts')?.addEventListener('click', async () => {
+        if (!queueAlertsEnabled) {
+          if ('Notification' in window && Notification.permission === 'default') {
+            try { await Notification.requestPermission(); } catch {}
+          }
+          queueAlertsEnabled = true;
+          try { localStorage.setItem('dll_queue_alerts', 'true'); } catch {}
+          playQueueChime();
+          toast('Queue alerts enabled. You will hear a chime when your turn approaches.', 'success');
+        } else {
+          queueAlertsEnabled = false;
+          try { localStorage.setItem('dll_queue_alerts', 'false'); } catch {}
+          toast('Queue alerts turned off.', 'info');
+        }
+        renderStudentUI(q);
+      });
       $('#refresh-queue-btn')?.addEventListener('click', () => {
         toast('Refreshing queue...', 'info');
         loadData();
@@ -1352,7 +1662,15 @@
   // ── Notifications ──────────────────────────────────────────
   async function renderNotifications(el) {
     el.innerHTML = '<p style="color:var(--text-light)">Loading…</p>';
-    const { notifications } = await api('/api/notifications');
+    let notifications;
+    try {
+      ({ notifications } = await api('/api/notifications'));
+    } catch (err) {
+      el.innerHTML = `<div class="card wf-empty"><h3>Couldn’t load notifications</h3><p role="alert">${escapeHtml(err.message)}</p><button class="btn btn-outline" id="notif-retry">Try again</button></div>`;
+      $('#notif-retry')?.addEventListener('click', () => renderNotifications(el));
+      return;
+    }
+    if (!currentUser || currentPage !== 'notifications' || !el.isConnected) return;
 
     el.innerHTML = `
       <div class="page-header">
@@ -1368,7 +1686,7 @@
               <span class="notif-content">
                 <span class="notif-title">${escapeHtml(n.title)} ${n.is_read?'':'<em>New</em>'}</span>
                 <span class="notif-msg">${escapeHtml(n.message)}</span>
-                <span class="notif-meta"><time>${new Date(n.created_at).toLocaleString()}</time><span>Open related consultation <b aria-hidden="true">›</b></span></span>
+                <span class="notif-meta"><time>${escapeHtml(formatManilaDateTime(n.created_at))}</time>${n.related_id ? '<span>Open related consultation <b aria-hidden="true">›</b></span>' : ''}</span>
               </span>
             </button>`).join('')
         }
@@ -1382,10 +1700,22 @@
     }));
 
     $('#mark-all-read').addEventListener('click', async () => {
-      await api('/api/notifications/read-all', { method: 'PUT' });
-      $$('.notif-item.unread').forEach(i => i.classList.remove('unread'));
-      loadNotifCount();
-      toast('All notifications marked as read', 'success');
+      const btn = $('#mark-all-read');
+      if (btn) btn.disabled = true;
+      try {
+        await api('/api/notifications/read-all', { method: 'PUT' });
+        notifications.forEach(n => { n.is_read = 1; });
+        $$('.notif-item.unread').forEach(i => {
+          i.classList.remove('unread');
+          i.querySelector('.notif-title em')?.remove();
+        });
+        loadNotifCount();
+        toast('All notifications marked as read', 'success');
+      } catch (err) {
+        toast(err.message || 'Unable to mark notifications as read.', 'error');
+      } finally {
+        if (btn?.isConnected) btn.disabled = false;
+      }
     });
   }
 
@@ -1397,8 +1727,14 @@
   // ── Faculty Dashboard ──────────────────────────────────────
   async function renderFacultyDashboard(el) {
     el.innerHTML = '<p style="color:var(--text-light)">Loading…</p>';
-    const stats = await api('/api/stats');
-    const appts = await api('/api/appointments');
+    let stats, appts;
+    try {
+      [stats, appts] = await Promise.all([api('/api/stats'), api('/api/appointments')]);
+    } catch (err) {
+      el.innerHTML = `<div class="card wf-empty"><h3>Couldn’t load dashboard</h3><p role="alert">${escapeHtml(err.message)}</p><button class="btn btn-outline" id="fac-dash-retry">Try again</button></div>`;
+      $('#fac-dash-retry')?.addEventListener('click', () => renderFacultyDashboard(el));
+      return;
+    }
     if (!currentUser || currentPage!=='faculty-dashboard' || !el.isConnected) return;
     const today = new Date().toLocaleDateString('en-CA',{timeZone:'Asia/Manila'});
     const todayAppts = appts.filter(a => a.date === today && (a.status === 'approved' || a.status === 'checked-in'));
@@ -1408,7 +1744,7 @@
       <div class="page-header">
         <div>
           <h1>Faculty Dashboard</h1>
-          <p>${new Date().toLocaleDateString('en-US',{weekday:'long',year:'numeric',month:'long',day:'numeric'})}</p>
+          <p>${new Date().toLocaleDateString('en-PH',{timeZone:'Asia/Manila',weekday:'long',year:'numeric',month:'long',day:'numeric'})} · Philippine Time</p>
         </div>
         <div style="display:flex;gap:0.5rem;flex-wrap:wrap">
           <button class="btn btn-outline" id="fac-dash-goto-analytics">
@@ -1426,7 +1762,7 @@
         <div class="stat-card"><div class="stat-icon blue"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg></div><div><div class="stat-value">${stats.today}</div><div class="stat-label">Today</div></div></div>
         <div class="stat-card"><div class="stat-icon yellow"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg></div><div><div class="stat-value">${stats.pending}</div><div class="stat-label">Pending</div></div></div>
         <div class="stat-card"><div class="stat-icon green"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 11.08V12a10 10 0 11-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg></div><div><div class="stat-value">${stats.upcoming}</div><div class="stat-label">Upcoming</div></div></div>
-        <div class="stat-card"><div class="stat-icon purple"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 21v-2a4 4 0 00-4-4H5a4 4 0 00-4-4v2"/><circle cx="9" cy="7" r="4"/></svg></div><div><div class="stat-value">${stats.students}</div><div class="stat-label">Students</div></div></div>
+        <div class="stat-card"><div class="stat-icon purple"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M17 21v-2a4 4 0 00-4-4H5a4 4 0 00-4 4v2"/><circle cx="9" cy="7" r="4"/></svg></div><div><div class="stat-value">${stats.students}</div><div class="stat-label">Students</div></div></div>
       </div>
 
       <div class="grid-2">
@@ -1479,23 +1815,21 @@
   async function renderFacRequests(el) { return workflowScreens.renderAppointments(el); }
 
   async function renderFacultyQueue(el) {
-    el.innerHTML = '<p style="color:var(--text-light)">Loading live consultation queue…</p>';
+    el.innerHTML = '<div class="account-loading">Loading live consultation queue…</div>';
     if (queueTimer) { clearInterval(queueTimer); queueTimer = null; }
-
-    const cacheKey = 'dll_fac_queue_' + (currentUser ? currentUser.id : 'default');
-    try {
-      const cached = localStorage.getItem(cacheKey);
-      if (cached) renderUI(JSON.parse(cached));
-    } catch(e) {}
+    let hasRendered = false;
 
     async function loadData() {
       try {
         const q = await api('/api/queue');
-        try { localStorage.setItem(cacheKey, JSON.stringify(q)); } catch(e) {}
+        if (!currentUser || currentPage !== 'fac-queue' || !el.isConnected) return;
+        hasRendered = true;
         renderUI(q);
       } catch (err) {
-        if (!el.querySelector('.queue-spotlight-card') && !el.querySelector('.card')) {
-          el.innerHTML = `<div class="empty-state"><p class="error">${escapeHtml(err.message)}</p></div>`;
+        if (!currentUser || currentPage !== 'fac-queue' || !el.isConnected) return;
+        if (!hasRendered) {
+          el.innerHTML = `<div class="card wf-empty"><h3>Unable to load queue</h3><p class="error" role="alert">${escapeHtml(err.message)}</p><button class="btn btn-outline" id="fac-queue-retry" type="button">Try again</button></div>`;
+          $('#fac-queue-retry')?.addEventListener('click', loadData);
         }
       }
     }
@@ -1509,11 +1843,11 @@
         const isNext = !isServing && next && next.id === item.id;
         let displayBadge = '';
         if (isServing) {
-          displayBadge = '<span class="badge serving">● Currently Serving</span>';
+          displayBadge = '<span class="badge serving">Currently Serving</span>';
         } else if (isNext) {
-          displayBadge = '<span class="badge next">● Next in Line</span>';
+          displayBadge = '<span class="badge next">Next in Line</span>';
         } else if (item.queue_status === 'completed' || item.status === 'completed') {
-          displayBadge = '<span class="badge completed">✓ Completed</span>';
+          displayBadge = '<span class="badge completed">Completed</span>';
         } else if (item.queue_status === 'skipped') {
           displayBadge = '<span class="badge skipped">Skipped</span>';
         } else {
@@ -1557,10 +1891,31 @@
       }).join('');
     }
 
+    let savedQueueSearch = '';
+
+    function filterQueueItems(queue, query) {
+      const qVal = (query || '').trim().toLowerCase();
+      if (!qVal) return queue;
+      return queue.filter(item =>
+        (item.student_name && item.student_name.toLowerCase().includes(qVal)) ||
+        (item.sid && item.sid.toLowerCase().includes(qVal)) ||
+        (item.student_course && item.student_course.toLowerCase().includes(qVal)) ||
+        (item.purpose && item.purpose.toLowerCase().includes(qVal)) ||
+        String(item.queue_number || '').includes(qVal)
+      );
+    }
+
     function renderUI(q) {
+      const prevSearchInput = $('#queue-search-input');
+      const hadSearchFocus = Boolean(prevSearchInput && document.activeElement === prevSearchInput);
+      const prevSelStart = hadSearchFocus ? prevSearchInput.selectionStart : null;
+      const prevSelEnd = hadSearchFocus ? prevSearchInput.selectionEnd : null;
+      if (prevSearchInput) savedQueueSearch = prevSearchInput.value;
+
       const serving = q.serving || q.currently_serving || null;
       const next = q.next || q.next_in_line || null;
       const queue = q.queue || [];
+      const visibleQueue = filterQueueItems(queue, savedQueueSearch);
       const summary = q.summary || {
         serving: serving ? 1 : 0,
         waiting: queue.filter(x => x.queue_status === 'waiting' || x.queue_status === 'next').length,
@@ -1579,6 +1934,7 @@
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
               Scan QR / Check-In
             </button>
+            ${queue.length > 0 ? `<button class="btn btn-outline" id="print-fac-queue-btn" type="button">Print Sheet</button>` : ''}
             <button class="btn btn-outline" id="refresh-fac-queue-btn">
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>
               Refresh
@@ -1593,35 +1949,35 @@
               <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
             </div>
             <div>
-              <div class="stat-val">${summary.serving}</div>
-              <div class="stat-lbl">Currently Serving</div>
+              <div class="stat-value">${summary.serving}</div>
+              <div class="stat-label">Currently Serving</div>
             </div>
           </div>
           <div class="stat-card">
             <div class="stat-icon blue">
-              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
             </div>
             <div>
-              <div class="stat-val">${summary.waiting}</div>
-              <div class="stat-lbl">Waiting in Queue</div>
+              <div class="stat-value">${summary.waiting}</div>
+              <div class="stat-label">Waiting in Queue</div>
             </div>
           </div>
           <div class="stat-card">
             <div class="stat-icon purple">
-              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>
             </div>
             <div>
-              <div class="stat-val">${summary.completed}</div>
-              <div class="stat-lbl">Completed Today</div>
+              <div class="stat-value">${summary.completed}</div>
+              <div class="stat-label">Completed Today</div>
             </div>
           </div>
           <div class="stat-card">
             <div class="stat-icon orange">
-              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
             </div>
             <div>
-              <div class="stat-val">${summary.total}</div>
-              <div class="stat-lbl">Total Checked In</div>
+              <div class="stat-value">${summary.total}</div>
+              <div class="stat-label">Total Checked In</div>
             </div>
           </div>
         </div>
@@ -1730,7 +2086,7 @@
             <div style="margin-bottom:1rem">
               <div class="search-box-wrapper search-compact">
                 <svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
-                <input type="text" placeholder="Search queue by student name, ID, or purpose…" id="queue-search-input" class="search-input" autocomplete="off">
+                <input type="text" placeholder="Search queue by student name, ID, or purpose…" id="queue-search-input" class="search-input" aria-label="Search consultation queue" autocomplete="off">
               </div>
             </div>
             <div class="table-wrapper">
@@ -1747,7 +2103,7 @@
                   </tr>
                 </thead>
                 <tbody id="fac-queue-tbody">
-                  ${renderQueueRows(queue, serving, next)}
+                  ${renderQueueRows(visibleQueue, serving, next)}
                 </tbody>
               </table>
             </div>
@@ -1757,50 +2113,85 @@
 
       $('#btn-open-scanner')?.addEventListener('click', () => showFacultyCheckInModal(() => loadData()));
       $('#btn-empty-scan')?.addEventListener('click', () => showFacultyCheckInModal(() => loadData()));
+      $('#print-fac-queue-btn')?.addEventListener('click', () => window.print());
       $('#refresh-fac-queue-btn')?.addEventListener('click', () => {
         toast('Refreshing queue...', 'info');
         loadData();
       });
 
-      function bindQueueActions() {
-        $$('.btn-queue-action').forEach(btn => btn.addEventListener('click', async () => {
+      async function performQueueAction(id, action, btn, notes = '') {
+        if (btn) btn.disabled = true;
+        try {
+          await api(`/api/queue/${id}`, { method: 'PUT', body: { action, ...(notes ? { notes } : {}) } });
+          const actionMsg = action === 'start' ? 'Started serving student' :
+                            action === 'complete' ? 'Consultation completed' :
+                            action === 'skip' ? 'Student skipped' :
+                            action === 'recall' ? 'Student recalled to queue' : 'Queue updated';
+          toast(actionMsg, 'success');
+          await loadData();
+          loadNotifCount();
+        } catch (err) {
+          toast(err.message, 'error');
+          if (btn) btn.disabled = false;
+        }
+      }
+
+      function bindQueueActions(root = el) {
+        root.querySelectorAll('.btn-queue-action').forEach(btn => btn.addEventListener('click', async () => {
           const id = btn.dataset.id;
           const action = btn.dataset.action;
-          btn.disabled = true;
-          try {
-            await api(`/api/queue/${id}`, { method: 'PUT', body: { action } });
-            const actionMsg = action === 'start' ? 'Started serving student' :
-                              action === 'complete' ? 'Consultation completed' :
-                              action === 'skip' ? 'Student skipped' :
-                              action === 'recall' ? 'Student recalled to queue' : 'Queue updated';
-            toast(actionMsg, 'success');
-            await loadData();
-            loadNotifCount();
-          } catch (err) {
-            toast(err.message, 'error');
-            btn.disabled = false;
+          if (action === 'complete') {
+            const match = queue.find(x => String(x.id) === String(id));
+            openModal('Complete Consultation', `
+              <form id="queue-complete-form" class="account-form">
+                <div class="wf-dialog-summary">
+                  <strong>${escapeHtml(match?.student_name || 'Student')}</strong>
+                  <p>${escapeHtml(match?.purpose || '')}</p>
+                </div>
+                <div class="field">
+                  <label for="queue-complete-notes">Consultation Summary / Action Items (optional)</label>
+                  <textarea id="queue-complete-notes" name="notes" rows="3" maxlength="2000" placeholder="e.g. Approved Chapter 3 ERD. Submit revised draft next week."></textarea>
+                </div>
+                <p class="wf-field-help">Saved to the student’s appointment record and included in their completion notification.</p>
+              </form>
+            `, `<button class="btn btn-outline" id="queue-complete-cancel" type="button">Cancel</button>
+                <button class="btn btn-success" id="queue-complete-save" type="submit" form="queue-complete-form">Complete Consultation</button>`);
+            $('#queue-complete-cancel')?.addEventListener('click', closeModal);
+            $('#queue-complete-form')?.addEventListener('submit', async e => {
+              e.preventDefault();
+              const saveBtn = $('#queue-complete-save');
+              const notes = ($('#queue-complete-notes')?.value || '').trim();
+              if (saveBtn) saveBtn.disabled = true;
+              closeModal();
+              await performQueueAction(id, 'complete', btn, notes);
+            });
+            return;
           }
+          await performQueueAction(id, action, btn);
         }));
       }
 
-      bindQueueActions();
+      bindQueueActions(el);
 
-      $('#queue-search-input')?.addEventListener('input', e => {
-        const qVal = e.target.value.trim().toLowerCase();
-        const filtered = queue.filter(item => 
-          !qVal ||
-          (item.student_name && item.student_name.toLowerCase().includes(qVal)) ||
-          (item.sid && item.sid.toLowerCase().includes(qVal)) ||
-          (item.student_course && item.student_course.toLowerCase().includes(qVal)) ||
-          (item.purpose && item.purpose.toLowerCase().includes(qVal)) ||
-          (String(item.queue_number).includes(qVal))
-        );
-        const tbody = $('#fac-queue-tbody');
-        if (tbody) {
-          tbody.innerHTML = renderQueueRows(filtered, serving, next);
-          bindQueueActions();
+      const searchEl = $('#queue-search-input');
+      if (searchEl) {
+        if (savedQueueSearch) searchEl.value = savedQueueSearch;
+        if (hadSearchFocus) {
+          searchEl.focus();
+          if (prevSelStart != null && prevSelEnd != null) {
+            try { searchEl.setSelectionRange(prevSelStart, prevSelEnd); } catch {}
+          }
         }
-      });
+        searchEl.addEventListener('input', e => {
+          savedQueueSearch = e.target.value;
+          const filtered = filterQueueItems(queue, savedQueueSearch);
+          const tbody = $('#fac-queue-tbody');
+          if (tbody) {
+            tbody.innerHTML = renderQueueRows(filtered, serving, next);
+            bindQueueActions(tbody);
+          }
+        });
+      }
     }
 
     loadData();
@@ -1809,14 +2200,21 @@
 
   // ── Consultation Analytics Dashboard ───────────────────────
   async function renderAnalytics(el) {
-    el.innerHTML = '<p style="color:var(--text-light)">Loading consultation analytics…</p>';
+    el.innerHTML = '<div class="account-loading">Loading consultation analytics…</div>';
 
     let startDate = '';
     let endDate = '';
     let statusFilter = '';
-    let facultyFilter = currentUser.role === 'faculty' ? String(currentUser.id) : 'all';
+    let facultyFilter = 'all';
+    let requestVersion = 0;
+    let hasRendered = false;
 
     async function loadData() {
+      const version = ++requestVersion;
+      if (startDate && endDate && startDate > endDate) {
+        toast('End date must be on or after the start date.', 'error');
+        return;
+      }
       try {
         const qParams = new URLSearchParams();
         if (startDate) qParams.set('startDate', startDate);
@@ -1825,10 +2223,17 @@
         if (facultyFilter) qParams.set('facultyId', facultyFilter);
 
         const data = await api(`/api/analytics?${qParams.toString()}`);
+        if (version !== requestVersion || !currentUser || currentPage !== 'analytics' || !el.isConnected) return;
+        hasRendered = true;
         renderUI(data);
       } catch (err) {
-        console.error('Analytics load error:', err);
-        el.innerHTML = `<div class="card" style="padding:2rem"><p class="error">${escapeHtml(err.message)}</p></div>`;
+        if (version !== requestVersion || !currentUser || currentPage !== 'analytics' || !el.isConnected) return;
+        if (hasRendered) {
+          toast(err.message || 'Unable to load filtered analytics.', 'error');
+        } else {
+          el.innerHTML = `<div class="card wf-empty"><h3>Couldn’t load analytics</h3><p class="error" role="alert">${escapeHtml(err.message)}</p><button class="btn btn-outline" id="analytics-retry" type="button">Try again</button></div>`;
+          $('#analytics-retry')?.addEventListener('click', loadData);
+        }
       }
     }
 
@@ -1954,7 +2359,7 @@
         <!-- KPI Summary Cards -->
         <div class="stats-grid" style="margin-bottom:1.5rem">
           <div class="stat-card">
-            <div class="stat-icon blue"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 21v-2a4 4 0 00-4-4H5a4 4 0 00-4-4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 00-3-3.87"/><path d="M16 3.13a4 4 0 010 7.75"/></svg></div>
+            <div class="stat-icon blue"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M17 21v-2a4 4 0 00-4-4H5a4 4 0 00-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 00-3-3.87"/><path d="M16 3.13a4 4 0 010 7.75"/></svg></div>
             <div><div class="stat-value">${kpis.total || 0}</div><div class="stat-label">Total Consultations</div></div>
           </div>
           <div class="stat-card">
@@ -1984,7 +2389,7 @@
           <!-- Status Distribution Chart -->
           <div class="analytics-chart-card">
             <div class="analytics-chart-header">
-              <h3>Appointment Status Distribution</h3>
+              <h2>Appointment Status Distribution</h2>
               <span style="font-size:0.8rem;color:var(--text-muted)">Breakdown</span>
             </div>
             ${statuses.length === 0 ? '<p style="color:var(--text-muted);font-size:0.85rem">No status data.</p>' : `
@@ -1993,7 +2398,7 @@
                   const colorClass = st.status === 'completed' ? 'success' : (st.status === 'pending' || st.status === 'no-show') ? 'warning' : (st.status === 'rejected') ? 'danger' : '';
                   return `
                     <div class="bar-chart-row">
-                      <div class="bar-label">${st.status.toUpperCase()}</div>
+                      <div class="bar-label">${escapeHtml(st.status.toUpperCase())}</div>
                       <div class="bar-track">
                         <div class="bar-fill ${colorClass}" style="width:${Math.max(st.percentage, 2)}%"></div>
                       </div>
@@ -2008,7 +2413,7 @@
           <!-- Most Popular Time Slots -->
           <div class="analytics-chart-card">
             <div class="analytics-chart-header">
-              <h3>Most Popular Consultation Time Slots</h3>
+              <h2>Most Popular Consultation Time Slots</h2>
               <span style="font-size:0.8rem;color:var(--text-muted)">Peak Hours</span>
             </div>
             ${popularSlots.length === 0 ? '<p style="color:var(--text-muted);font-size:0.85rem">No slot data.</p>' : `
@@ -2017,7 +2422,7 @@
                   const pct = Math.round((ps.count / maxSlotCount) * 100);
                   return `
                     <div class="bar-chart-row">
-                      <div class="bar-label"><strong>${ps.time_slot}</strong></div>
+                      <div class="bar-label"><strong>${escapeHtml(ps.time_slot)}</strong></div>
                       <div class="bar-track">
                         <div class="bar-fill" style="width:${Math.max(pct, 4)}%"></div>
                       </div>
@@ -2032,8 +2437,8 @@
           <!-- Weekly Distribution -->
           <div class="analytics-chart-card">
             <div class="analytics-chart-header">
-              <h3>Weekly Consultation Statistics</h3>
-              <span style="font-size:0.8rem;color:var(--text-muted)">Monday – Friday</span>
+              <h2>Weekly Consultation Statistics</h2>
+              <span style="font-size:0.8rem;color:var(--text-muted)">${weeklyStats.length > 5 ? 'Monday – Sunday' : 'Monday – Friday'}</span>
             </div>
             ${weeklyStats.length === 0 ? '<p style="color:var(--text-muted);font-size:0.85rem">No weekly data.</p>' : `
               <div>
@@ -2041,7 +2446,7 @@
                   const pct = Math.round((ws.count / maxWeeklyCount) * 100);
                   return `
                     <div class="bar-chart-row">
-                      <div class="bar-label">${ws.day_name}</div>
+                      <div class="bar-label">${escapeHtml(ws.day_name)}</div>
                       <div class="bar-track">
                         <div class="bar-fill success" style="width:${Math.max(pct, 4)}%"></div>
                       </div>
@@ -2056,7 +2461,7 @@
           <!-- Monthly Consultation Statistics -->
           <div class="analytics-chart-card">
             <div class="analytics-chart-header">
-              <h3>Monthly Consultation Trends</h3>
+              <h2>Monthly Consultation Trends</h2>
               <span style="font-size:0.8rem;color:var(--text-muted)">Monthly Overview</span>
             </div>
             ${monthlyStats.length === 0 ? '<p style="color:var(--text-muted);font-size:0.85rem">No monthly data.</p>' : `
@@ -2064,7 +2469,7 @@
                 ${monthlyStats.map(ms => `
                   <div class="donut-stat-item">
                     <div class="donut-stat-val">${ms.count}</div>
-                    <div class="donut-stat-lbl">${ms.label}</div>
+                    <div class="donut-stat-lbl">${escapeHtml(ms.label)}</div>
                   </div>
                 `).join('')}
               </div>
@@ -2132,24 +2537,25 @@
 
   async function renderFacStudents(el) {
     let allStudents = [];
-    let searchTerm = '';
     let statusFilter = 'all';
 
     async function loadData() {
-      el.innerHTML = '<p style="color:var(--text-light)">Loading student records…</p>';
+      el.innerHTML = '<div class="account-loading">Loading student records…</div>';
       try {
         allStudents = await api('/api/students');
+        if (!currentUser || currentPage !== 'fac-students' || !el.isConnected) return;
         renderUI();
       } catch (err) {
+        if (!currentUser || currentPage !== 'fac-students' || !el.isConnected) return;
         el.innerHTML = `
           <div class="empty-state" style="padding:2.5rem 1rem">
-            <div style="color:var(--danger);margin-bottom:0.75rem">
-              <svg width="42" height="42" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
+            <div style="color:var(--error);margin-bottom:0.75rem">
+              <svg width="42" height="42" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
             </div>
-            <h3 style="margin-bottom:0.4rem">Failed to Load Students</h3>
+            <h2 style="margin-bottom:0.4rem">Failed to Load Students</h2>
             <p style="color:var(--text-muted);margin-bottom:1.25rem;max-width:440px;margin-left:auto;margin-right:auto">${escapeHtml(err.message)}</p>
-            <button class="btn btn-primary" id="btn-retry-students">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>
+            <button class="btn btn-primary" id="btn-retry-students" type="button">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>
               Retry
             </button>
           </div>
@@ -2169,6 +2575,7 @@
           if (modalFilter === 'completed') return a.status === 'completed';
           if (modalFilter === 'pending') return a.status === 'pending';
           if (modalFilter === 'cancelled') return a.status === 'cancelled' || a.status === 'rejected';
+          if (modalFilter === 'no-show') return a.status === 'no-show';
           return true;
         });
 
@@ -2176,6 +2583,7 @@
         const completedCount = appts.filter(a => a.status === 'completed').length;
         const pendingCount = appts.filter(a => a.status === 'pending').length;
         const cancelledCount = appts.filter(a => a.status === 'cancelled' || a.status === 'rejected').length;
+        const missedCount = appts.filter(a => a.status === 'no-show').length;
 
         $('#modal-body').innerHTML = `
           <!-- Student Profile Summary -->
@@ -2197,15 +2605,17 @@
             <span class="badge completed" style="padding:0.35rem 0.65rem">Completed: <strong>${completedCount}</strong></span>
             <span class="badge pending" style="padding:0.35rem 0.65rem">Pending: <strong>${pendingCount}</strong></span>
             ${cancelledCount > 0 ? `<span class="badge cancelled" style="padding:0.35rem 0.65rem">Cancelled: <strong>${cancelledCount}</strong></span>` : ''}
+            ${missedCount > 0 ? `<span class="badge no-show" style="padding:0.35rem 0.65rem">Missed: <strong>${missedCount}</strong></span>` : ''}
           </div>
 
           <!-- History Filter Tabs -->
-          <div class="tabs" id="modal-history-tabs" style="margin-bottom:1rem">
-            <button class="tab-btn ${modalFilter === 'all' ? 'active' : ''}" data-f="all">All (${appts.length})</button>
-            <button class="tab-btn ${modalFilter === 'upcoming' ? 'active' : ''}" data-f="upcoming">Upcoming (${upcomingCount})</button>
-            <button class="tab-btn ${modalFilter === 'completed' ? 'active' : ''}" data-f="completed">Completed (${completedCount})</button>
-            <button class="tab-btn ${modalFilter === 'pending' ? 'active' : ''}" data-f="pending">Pending (${pendingCount})</button>
-            <button class="tab-btn ${modalFilter === 'cancelled' ? 'active' : ''}" data-f="cancelled">Cancelled (${cancelledCount})</button>
+          <div class="tabs" id="modal-history-tabs" role="tablist" style="margin-bottom:1rem">
+            <button type="button" role="tab" aria-selected="${modalFilter === 'all'}" class="tab-btn ${modalFilter === 'all' ? 'active' : ''}" data-f="all">All (${appts.length})</button>
+            <button type="button" role="tab" aria-selected="${modalFilter === 'upcoming'}" class="tab-btn ${modalFilter === 'upcoming' ? 'active' : ''}" data-f="upcoming">Upcoming (${upcomingCount})</button>
+            <button type="button" role="tab" aria-selected="${modalFilter === 'completed'}" class="tab-btn ${modalFilter === 'completed' ? 'active' : ''}" data-f="completed">Completed (${completedCount})</button>
+            <button type="button" role="tab" aria-selected="${modalFilter === 'pending'}" class="tab-btn ${modalFilter === 'pending' ? 'active' : ''}" data-f="pending">Pending (${pendingCount})</button>
+            <button type="button" role="tab" aria-selected="${modalFilter === 'cancelled'}" class="tab-btn ${modalFilter === 'cancelled' ? 'active' : ''}" data-f="cancelled">Cancelled (${cancelledCount})</button>
+            ${missedCount > 0 ? `<button type="button" role="tab" aria-selected="${modalFilter === 'no-show'}" class="tab-btn ${modalFilter === 'no-show' ? 'active' : ''}" data-f="no-show">Missed (${missedCount})</button>` : ''}
           </div>
 
           <!-- Consultations List -->
@@ -2219,10 +2629,10 @@
                 <div style="border:1px solid var(--border);border-radius:var(--radius);padding:0.85rem;background:#ffffff;box-shadow:0 1px 3px rgba(0,0,0,0.04)">
                   <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:0.5rem;flex-wrap:wrap;margin-bottom:0.35rem">
                     <div>
-                      <strong style="color:var(--primary);font-size:0.95rem">${a.date}</strong>
-                      <span style="color:var(--text-muted);font-size:0.85rem"> · ${a.time_slot} – ${a.end_time}</span>
+                      <strong style="color:var(--primary);font-size:0.95rem">${escapeHtml(a.date)}</strong>
+                      <span style="color:var(--text-muted);font-size:0.85rem"> · ${escapeHtml(a.time_slot)} – ${escapeHtml(a.end_time)}</span>
                     </div>
-                    <span class="badge ${a.status}">${a.status}</span>
+                    <span class="badge ${escapeHtml(a.status)}">${escapeHtml(a.status)}</span>
                   </div>
                   <div style="font-size:0.88rem;color:var(--text);margin-bottom:0.25rem">
                     <strong>Purpose:</strong> ${escapeHtml(a.purpose)}
@@ -2231,8 +2641,8 @@
                   ${a.faculty_remarks ? `<div style="font-size:0.82rem;color:var(--primary);margin-bottom:0.25rem"><em>Faculty Remarks:</em> ${escapeHtml(a.faculty_remarks)}</div>` : ''}
                   ${a.checkin_time ? `
                     <div style="font-size:0.78rem;color:var(--success);display:flex;align-items:center;gap:0.4rem;margin-top:0.35rem;padding-top:0.35rem;border-top:1px dashed var(--border)">
-                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="20 6 9 17 4 12"/></svg>
-                      Checked in at ${formatQueueTime(a.checkin_time)} ${a.queue_number ? `(Queue #${a.queue_number})` : ''} · Code: <code style="font-family:monospace">${a.checkin_code}</code>
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>
+                      Checked in at ${formatQueueTime(a.checkin_time)} ${a.queue_number ? `(Queue #${a.queue_number})` : ''} · Code: <code style="font-family:monospace">${escapeHtml(a.checkin_code || '')}</code>
                     </div>
                   ` : ''}
                 </div>
@@ -2247,13 +2657,13 @@
         }));
       }
 
-      openModal(`Consultation History – ${escapeHtml(s.name)}`, '', `<button class="btn btn-primary" onclick="document.querySelector('#modal-overlay').classList.add('hidden')">Close</button>`);
+      openModal(`Consultation History – ${s.name}`, '', `<button class="btn btn-primary" id="close-student-history" type="button">Close</button>`);
+      $('#close-student-history')?.addEventListener('click', closeModal);
       renderModalContent();
     }
 
     function renderUI() {
       // Overall stats
-      const totalConsultations = allStudents.reduce((sum, s) => sum + (s.total_consultations || 0), 0);
       const totalUpcoming = allStudents.reduce((sum, s) => sum + (s.upcoming_count || 0), 0);
       const totalCompleted = allStudents.reduce((sum, s) => sum + (s.completed_count || 0), 0);
       const totalPending = allStudents.reduce((sum, s) => sum + (s.pending_count || 0), 0);
@@ -2265,8 +2675,8 @@
             <p>Students who have booked academic consultations with you (${allStudents.length} total students)</p>
           </div>
           <div style="display:flex;gap:0.5rem">
-            <button class="btn btn-outline" id="refresh-students-btn">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>
+            <button class="btn btn-outline" id="refresh-students-btn" type="button">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>
               Refresh
             </button>
           </div>
@@ -2276,41 +2686,41 @@
         <div class="stats-grid" style="margin-bottom:1.5rem">
           <div class="stat-card">
             <div class="stat-icon blue">
-              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
             </div>
             <div>
-              <div class="stat-val">${allStudents.length}</div>
-              <div class="stat-lbl">Consulted Students</div>
+              <div class="stat-value">${allStudents.length}</div>
+              <div class="stat-label">Consulted Students</div>
             </div>
           </div>
 
           <div class="stat-card">
             <div class="stat-icon green">
-              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
             </div>
             <div>
-              <div class="stat-val">${totalUpcoming}</div>
-              <div class="stat-lbl">Upcoming Consultations</div>
+              <div class="stat-value">${totalUpcoming}</div>
+              <div class="stat-label">Upcoming Consultations</div>
             </div>
           </div>
 
           <div class="stat-card">
             <div class="stat-icon purple">
-              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>
             </div>
             <div>
-              <div class="stat-val">${totalCompleted}</div>
-              <div class="stat-lbl">Completed Sessions</div>
+              <div class="stat-value">${totalCompleted}</div>
+              <div class="stat-label">Completed Sessions</div>
             </div>
           </div>
 
           <div class="stat-card">
             <div class="stat-icon orange">
-              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
             </div>
             <div>
-              <div class="stat-val">${totalPending}</div>
-              <div class="stat-lbl">Pending Requests</div>
+              <div class="stat-value">${totalPending}</div>
+              <div class="stat-label">Pending Requests</div>
             </div>
           </div>
         </div>
@@ -2319,15 +2729,15 @@
         <div class="card" style="margin-bottom:1.5rem;padding:1.1rem 1.25rem">
           <div style="display:flex;gap:1rem;flex-wrap:wrap;align-items:center;justify-content:space-between">
             <div class="search-box-wrapper search-medium">
-              <svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
-              <input type="text" id="students-search-input" class="search-input" placeholder="Search by name, Student ID (e.g. 023A-11286), or course…" autocomplete="off">
+              <svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+              <input type="text" id="students-search-input" class="search-input" aria-label="Search students by name, ID, or course" placeholder="Search by name, Student ID (e.g. 023A-11286), or course…" autocomplete="off">
             </div>
 
-            <div class="tabs" id="students-status-tabs" style="margin:0">
-              <button class="tab-btn active" data-s="all">All (${allStudents.length})</button>
-              <button class="tab-btn" data-s="upcoming">Upcoming</button>
-              <button class="tab-btn" data-s="completed">Completed</button>
-              <button class="tab-btn" data-s="pending">Pending</button>
+            <div class="tabs" id="students-status-tabs" role="tablist" style="margin:0">
+              <button type="button" role="tab" aria-selected="${statusFilter === 'all'}" class="tab-btn ${statusFilter === 'all' ? 'active' : ''}" data-s="all">All (${allStudents.length})</button>
+              <button type="button" role="tab" aria-selected="${statusFilter === 'upcoming'}" class="tab-btn ${statusFilter === 'upcoming' ? 'active' : ''}" data-s="upcoming">Upcoming</button>
+              <button type="button" role="tab" aria-selected="${statusFilter === 'completed'}" class="tab-btn ${statusFilter === 'completed' ? 'active' : ''}" data-s="completed">Completed</button>
+              <button type="button" role="tab" aria-selected="${statusFilter === 'pending'}" class="tab-btn ${statusFilter === 'pending' ? 'active' : ''}" data-s="pending">Pending</button>
             </div>
           </div>
         </div>

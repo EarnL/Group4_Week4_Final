@@ -11,7 +11,7 @@ function checkinWindow(a, now = new Date()) {
   return { eligible: true, message: 'Ready for faculty confirmation.' };
 }
 function installCheckin({ app, db, auth, facultyOnly, scheduler, notify }) {
-  const select = `SELECT a.*,u.name AS student_name,u.student_id AS student_number,u.course AS student_course,f.name AS faculty_name,f.consultation_location,f.meeting_link,f.consultation_instructions FROM appointments a JOIN users u ON u.id=a.student_id JOIN users f ON f.id=a.faculty_id`;
+  const select = `SELECT a.*,u.name AS student_name,u.student_id AS student_number,u.course AS student_course,f.name AS faculty_name,f.is_active AS faculty_active,f.consultation_location,f.meeting_link,f.consultation_instructions FROM appointments a JOIN users u ON u.id=a.student_id JOIN users f ON f.id=a.faculty_id`;
   const fail = (status, message) => {const err = new Error(message);err.status = status;throw err;};
   const route = (fn) => async (req, res) => {try {await fn(req, res);} catch (err) {if (!err.status) console.error(err);res.status(err.status || 500).json({ error: err.status ? err.message : 'Unable to process arrival confirmation.' });}};
   async function find(req) {
@@ -27,6 +27,7 @@ function installCheckin({ app, db, auth, facultyOnly, scheduler, notify }) {
   app.get('/api/appointments/:id/pass', auth, route(async (req, res) => {
     const a = await db.prepare(select + ' WHERE a.id=?').get(req.params.id);
     if (!a || !(req.user.role === 'student' && a.student_id === req.user.id || req.user.role === 'faculty' && a.faculty_id === req.user.id)) fail(404, 'Appointment pass not found.');
+    if (!a.faculty_active) fail(409, 'This faculty account is currently inactive. Please contact the BSIT department.');
     if (!['approved', 'checked-in'].includes(a.status)) fail(409, 'A consultation pass is available only after faculty approval and before completion.');
     res.set('Cache-Control', 'no-store').json({ ...publicDetails(a), checkin_code: a.checkin_code, ...checkinWindow(a) });
   }));

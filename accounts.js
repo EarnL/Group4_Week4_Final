@@ -27,16 +27,22 @@ function migrateAccounts(db) {
     CREATE TRIGGER IF NOT EXISTS prevent_duplicate_faculty_insert BEFORE INSERT ON users
       WHEN NEW.role='faculty' AND EXISTS (SELECT 1 FROM users WHERE role='faculty' AND lower(trim(faculty_id))=lower(trim(NEW.faculty_id)))
       BEGIN SELECT RAISE(ABORT,'Duplicate faculty ID'); END;
+    CREATE TRIGGER IF NOT EXISTS prevent_duplicate_faculty_update BEFORE UPDATE OF faculty_id,role ON users
+      WHEN NEW.role='faculty' AND EXISTS (SELECT 1 FROM users WHERE role='faculty' AND id!=NEW.id AND lower(trim(faculty_id))=lower(trim(NEW.faculty_id)))
+      BEGIN SELECT RAISE(ABORT,'Duplicate faculty ID'); END;
   `);
 }
 
-function installAccounts(app, db, sessionDb, auth, safe) {
+function installAccounts(app, db, sessionDb, auth, safe, notify) {
+  const sendNotification = notify || (async (userId, title, message, type = 'info', relatedId = null) => {
+    await db.prepare('INSERT INTO notifications(user_id,title,message,type,related_id) VALUES(?,?,?,?,?)').run(userId, title, message, type, relatedId);
+  });
   const attempts = new Map();
   const limit = (req, res, next) => {
     const now = Date.now();
     for (const [key, value] of attempts) if (value.until < now) attempts.delete(key);
     const value = attempts.get(req.ip) || { count: 0, until: now + 15 * 60000 };
-    if (++value.count > 20) {res.setHeader('Retry-After', Math.ceil((value.until - now) / 1000));return res.status(429).json({ error: 'Too many registration attempts. Please try again later.' });}
+    if (++value.count > 60) {res.setHeader('Retry-After', Math.ceil((value.until - now) / 1000));return res.status(429).json({ error: 'Too many registration attempts. Please try again later.' });}
     attempts.set(req.ip, value);next();
   };
   const adminOnly = (req, res, next) => req.user.role === 'admin' ? next() : res.status(403).json({ error: 'Administrator access required' });
@@ -101,12 +107,21 @@ function installAccounts(app, db, sessionDb, auth, safe) {
     for (const k of allowed.filter((k) => k !== 'is_active')) if (req.body[k] !== undefined && (typeof req.body[k] !== 'string' || req.body[k].length > 200 || k === 'name' && !req.body[k].trim())) return res.status(400).json({ error: 'Invalid ' + k });
     if (req.body.is_active !== undefined && typeof req.body.is_active !== 'boolean') return res.status(400).json({ error: 'Invalid account status' });
     if (req.body.department && !(await db.prepare('SELECT id FROM departments WHERE name=?').get(req.body.department.trim()))) return res.status(400).json({ error: 'Choose an existing department' });
+    let affectedCount = 0;
     await db.transaction(async () => {
       for (const k of allowed) if (req.body[k] !== undefined) await db.prepare(`UPDATE users SET ${k}=? WHERE id=?`).run(k === 'is_active' ? Number(req.body[k]) : req.body[k].trim(), user.id);
+      if (req.body.is_active === false && user.role === 'faculty' && user.is_active) {
+        const today = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Manila' });
+        const impacted = await db.prepare("SELECT id,student_id,date,time_slot FROM appointments WHERE faculty_id=? AND date>=? AND status IN ('pending','approved','checked-in')").all(user.id, today);
+        affectedCount = impacted.length;
+        for (const a of impacted) {
+          await sendNotification(a.student_id, 'Faculty Account Unavailable', `${user.name}'s account has been deactivated. Your consultation on ${a.date} at ${a.time_slot} may be affected—please contact the BSIT department or book another faculty member.`, 'warning', a.id);
+        }
+      }
       await audit(req.user.id, 'account.updated', user.id, Object.keys(req.body).join(', '));
     })();
     if (req.body.is_active === false) await revoke(user.id);
-    res.json({ ok: true });
+    res.json({ ok: true, ...(affectedCount ? { affected_appointments_count: affectedCount } : {}) });
   });
   app.post('/api/admin/users/:id/password', auth, adminOnly, async (req, res) => {
     const user = await db.prepare('SELECT id,role FROM users WHERE id=?').get(req.params.id);
@@ -119,28 +134,12 @@ function installAccounts(app, db, sessionDb, auth, safe) {
   });
   app.post('/api/admin/departments', auth, adminOnly, async (req, res) => {
     return res.status(403).json({ error: 'This portal is dedicated to BSIT. Departments cannot be changed.' });
-    if (!text(req.body.name, 120)) return res.status(400).json({ error: 'Enter a department name (maximum 120 characters)' });
-    const name = req.body.name.trim();
-    if (await db.prepare('SELECT id FROM departments WHERE name=?').get(name)) return res.status(409).json({ error: 'This department already exists' });
-    const id = Number((await db.prepare('INSERT INTO departments(name) VALUES(?)').run(name)).lastInsertRowid);
-    await audit(req.user.id, 'department.created', id, name);res.status(201).json({ id, name });
   });
   app.put('/api/admin/departments/:id', auth, adminOnly, async (req, res) => {
     return res.status(403).json({ error: 'This portal is dedicated to BSIT. Departments cannot be changed.' });
-    const department = await db.prepare('SELECT * FROM departments WHERE id=?').get(req.params.id);
-    if (!department) return res.status(404).json({ error: 'Department not found' });
-    if (!text(req.body.name, 120)) return res.status(400).json({ error: 'Enter a department name (maximum 120 characters)' });
-    const name = req.body.name.trim();
-    if (await db.prepare('SELECT id FROM departments WHERE name=? AND id!=?').get(name, department.id)) return res.status(409).json({ error: 'This department already exists' });
-    await db.transaction(async () => {await db.prepare('UPDATE departments SET name=? WHERE id=?').run(name, department.id);await db.prepare('UPDATE users SET department=? WHERE department=? COLLATE NOCASE').run(name, department.name);await audit(req.user.id, 'department.renamed', department.id, name);})();
-    res.json({ ok: true });
   });
   app.delete('/api/admin/departments/:id', auth, adminOnly, async (req, res) => {
     return res.status(403).json({ error: 'This portal is dedicated to BSIT. Departments cannot be changed.' });
-    const d = await db.prepare('SELECT * FROM departments WHERE id=?').get(req.params.id);
-    if (!d) return res.status(404).json({ error: 'Department not found' });
-    if (await db.prepare('SELECT id FROM users WHERE department=? COLLATE NOCASE').get(d.name)) return res.status(409).json({ error: 'Move accounts to another department before removing this one' });
-    await db.prepare('DELETE FROM departments WHERE id=?').run(d.id);await audit(req.user.id, 'department.removed', d.id, d.name);res.json({ ok: true });
   });
 }
 

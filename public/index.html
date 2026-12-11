@@ -6,6 +6,7 @@
   <title>IT Consultation Portal | DLL</title>
   <meta name="theme-color" content="#07543d">
   <meta name="description" content="Connect with DLL Information Technology faculty, find consultation schedules, and manage your appointments through the IT Consultation Portal.">
+  <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <meta name="apple-mobile-web-app-title" content="IT Consult">
@@ -13,6 +14,7 @@
   <link rel="icon" type="image/png" href="/images/it-department-logo.png?v=1">
   <link rel="apple-touch-icon" sizes="180x180" href="/images/app-icon-180.png">
   <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/css/style.css">
   <link rel="stylesheet" href="/css/workflows.css">
@@ -21,12 +23,14 @@
   <link rel="stylesheet" href="/css/profile.css">
   <link rel="stylesheet" href="/css/navigation.css">
   <link rel="stylesheet" href="/css/consultation-overview.css">
+  <link rel="stylesheet" href="/css/animations.css">
   <link rel="stylesheet" href="/css/mobile.css">
 </head>
 <body>
+  <a href="#main-content" class="skip-link">Skip to main content</a>
 
   <!-- ═══ Toast Container ═══ -->
-  <div id="toast-container"></div>
+  <div id="toast-container" aria-live="polite" aria-atomic="true"></div>
 
   <!-- ═══ Landing Page ═══ -->
   <section id="landing-page">
@@ -52,6 +56,14 @@
 
     <!-- Hero Section -->
     <div class="landing-hero">
+      <div class="hero-ambient" aria-hidden="true">
+        <span class="ambient-orb hero-orb-1"></span>
+        <span class="ambient-orb hero-orb-2"></span>
+        <span class="ambient-orb hero-orb-3"></span>
+        <span class="hero-float-shape hero-shape-1"></span>
+        <span class="hero-float-shape hero-shape-2"></span>
+        <span class="hero-float-shape hero-shape-3"></span>
+      </div>
       <div class="landing-hero-content">
         <div class="official-tag">
           <span class="tag-pulse"></span>
@@ -141,6 +153,10 @@
       <div class="login-card">
         <!-- Left Hero / Branding Panel for Landscape Mode -->
         <div class="login-brand-panel">
+          <div class="login-ambient" aria-hidden="true">
+            <span class="ambient-orb login-orb-1"></span>
+            <span class="ambient-orb login-orb-2"></span>
+          </div>
           <button class="back-to-landing-btn" id="back-to-landing" title="Back to Home">
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="19" y1="12" x2="5" y2="12"/><polyline points="12 19 5 12 12 5"/></svg>
             <span>Back to Portal Home</span>
@@ -159,23 +175,23 @@
             <p>Sign in to your consultation portal</p>
           </div>
 
-          <div class="role-tabs" id="role-tabs">
-            <button class="role-tab active" data-role="student">
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 00-4-4H8a4 4 0 00-4-4v2"/><circle cx="12" cy="7" r="4"/></svg>
+          <div class="role-tabs" id="role-tabs" role="tablist" aria-label="Account role">
+            <button type="button" class="role-tab active" data-role="student" role="tab" aria-selected="true">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 21v-2a4 4 0 00-4-4H8a4 4 0 00-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
               Student
             </button>
-            <button class="role-tab" data-role="faculty">
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 00-4-4H5a4 4 0 00-4-4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 00-3-3.87M16 3.13a4 4 0 010 7.75"/></svg>
+            <button type="button" class="role-tab" data-role="faculty" role="tab" aria-selected="false">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 21v-2a4 4 0 00-4-4H5a4 4 0 00-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 00-3-3.87M16 3.13a4 4 0 010 7.75"/></svg>
               Faculty
             </button>
-            <button class="role-tab" data-role="admin"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3l8 4v5c0 5-8 9-8 9s-8-4-8-9V7z"/><path d="M9 12l2 2 4-4"/></svg>Admin</button>
+            <button type="button" class="role-tab" data-role="admin" role="tab" aria-selected="false"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 3l8 4v5c0 5-8 9-8 9s-8-4-8-9V7z"/><path d="M9 12l2 2 4-4"/></svg>Admin</button>
           </div>
 
           <form id="login-form" autocomplete="off">
             <div class="form-group">
               <label for="login-email" id="login-id-label">Student Number</label>
               <div class="input-icon">
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="M22 7l-8.97 5.7a1.94 1.94 0 01-2.06 0L2 7"/></svg>
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="M22 7l-8.97 5.7a1.94 1.94 0 01-2.06 0L2 7"/></svg>
                 <input id="login-email" autocomplete="username" type="text" placeholder="Enter your student number" required>
               </div>
             </div>
@@ -183,11 +199,11 @@
             <div class="form-group">
               <label for="login-password">Password</label>
               <div class="input-icon">
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0110 0v4"/></svg>
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0110 0v4"/></svg>
                 <input id="login-password" autocomplete="current-password" type="password" placeholder="••••••••" required>
-                <button type="button" class="toggle-pwd" id="toggle-pwd" tabindex="-1">
-                  <svg class="eye-open" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
-                  <svg class="eye-closed hidden" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17.94 17.94A10.07 10.07 0 0112 20c-7 0-11-8-11-8a18.45 18.45 0 015.06-5.94M9.9 4.24A9.12 9.12 0 0112 4c7 0 11 8 11 8a18.5 18.5 0 01-2.16 3.19m-6.72-1.07a3 3 0 11-4.24-4.24"/><line x1="1" y1="1" x2="23" y2="23"/></svg>
+                <button type="button" class="toggle-pwd" id="toggle-pwd" aria-label="Show password" aria-pressed="false">
+                  <svg class="eye-open" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+                  <svg class="eye-closed hidden" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17.94 17.94A10.07 10.07 0 0112 20c-7 0-11-8-11-8a18.45 18.45 0 015.06-5.94M9.9 4.24A9.12 9.12 0 0112 4c7 0 11 8 11 8a18.5 18.5 0 01-2.16 3.19m-6.72-1.07a3 3 0 11-4.24-4.24"/><line x1="1" y1="1" x2="23" y2="23"/></svg>
                 </button>
               </div>
             </div>
@@ -202,11 +218,12 @@
             <button type="submit" class="btn btn-primary btn-block" id="login-btn">
               <span class="btn-text">Sign In</span>
               <span class="btn-loader hidden">
-                <svg class="spin" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a9 9 0 11-6.219-8.56"/></svg>
+                <svg class="spin" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M21 12a9 9 0 11-6.219-8.56"/></svg>
               </span>
             </button>
 
-            <div class="login-error hidden" id="login-error"></div>
+            <div class="login-error hidden" id="login-error" role="alert"></div>
+            <p class="auth-help-note">Forgot your password? Contact your BSIT department administrator for a password reset.</p>
           </form>
           <div id="signup-invite" class="auth-switch"><span>New student?</span> <button type="button" id="show-register">Create an account <span aria-hidden="true">→</span></button></div>
           <form id="register-form" class="account-form hidden">
@@ -255,7 +272,7 @@
 
       <div class="sidebar-user" id="sidebar-user"></div>
 
-      <nav id="sidebar-nav"></nav>
+      <nav id="sidebar-nav" aria-label="Primary navigation"></nav>
 
       <div class="sidebar-footer">
         <button id="btn-logout" class="sidebar-link">
@@ -276,11 +293,11 @@
 
   <!-- ═══ Modal Container ═══ -->
   <div id="modal-overlay" class="hidden">
-    <div id="modal-box">
+    <div id="modal-box" role="dialog" aria-modal="true" aria-labelledby="modal-title">
       <div id="modal-header">
         <h3 id="modal-title"></h3>
-        <button id="modal-close" aria-label="Close">
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        <button type="button" id="modal-close" aria-label="Close dialog">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
         </button>
       </div>
       <div id="modal-body"></div>
@@ -288,16 +305,14 @@
     </div>
   </div>
 
-  <script src="/js/qrcode.min.js"></script>
-  <script src="/js/html5-qrcode.min.js"></script>
-  <script src="/js/account-screens.js"></script>
-  <script src="/js/workflow-screens.js"></script>
-  <script src="/js/faculty-directory.js"></script>
-  <script src="/js/consultation-pass.js"></script>
-  <script src="/js/portal-header.js"></script>
-  <script src="/js/profile-screen.js"></script>
-  <script src="/js/consultation-overview.js"></script>
-  <script src="/js/app.js"></script>
-  <script src="/js/pwa.js"></script>
+  <script defer src="/js/account-screens.js"></script>
+  <script defer src="/js/workflow-screens.js"></script>
+  <script defer src="/js/faculty-directory.js"></script>
+  <script defer src="/js/consultation-pass.js"></script>
+  <script defer src="/js/portal-header.js"></script>
+  <script defer src="/js/profile-screen.js"></script>
+  <script defer src="/js/consultation-overview.js"></script>
+  <script defer src="/js/app.js"></script>
+  <script defer src="/js/pwa.js"></script>
 </body>
 </html>

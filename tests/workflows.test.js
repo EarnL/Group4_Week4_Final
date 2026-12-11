@@ -139,7 +139,7 @@ test('faculty calendar shows off-hour appointments on the correct day and week',
   }finally{ui.dom.window.close();}
 });
 test('student and faculty UI complete a reschedule request without losing the original booking',async()=>{
-  const date=dateAfter(72),next=dateAfter(73);await windowOn(date);await windowOn(next);const id=await book(date);assert.equal((await request('/api/appointments/'+id,'PUT',{status:'approved'},faculty)).status,200);
+  const date=dateAfter(120),next=dateAfter(121);await windowOn(date);await windowOn(next);const id=await book(date);assert.equal((await request('/api/appointments/'+id,'PUT',{status:'approved'},faculty)).status,200);
   let ui=await fixture();
   try{const {$,wait,win,submit}=ui;await ui.signIn('student');$('[data-page="appointments"]').click();await wait(()=>!!$('[data-wf-action="'+id+'"]'));const action=$('[data-wf-action="'+id+'"]');action.value='reschedule';action.dispatchEvent(new win.Event('change'));await wait(()=>!!$('#wf-reschedule-date'));$('#wf-reschedule-date').value=next;$('#wf-reschedule-date').dispatchEvent(new win.Event('change'));await wait(()=>!$('#wf-reschedule-slot').disabled&&$('#wf-reschedule-slot').options.length>1);$('#wf-reschedule-slot').value='18:00|18:30';$('#wf-reschedule-reason').value='UI reschedule request';submit('#wf-dialog-form');await wait(()=>$('#modal-overlay').classList.contains('hidden'));assert.equal(db.prepare('SELECT date FROM appointments WHERE id=?').get(id).date,date);assert.match($('#page-content').textContent,/Waiting for a response/);assert.deepEqual(ui.errors,[]);
   }finally{ui.dom.window.close();}
@@ -262,4 +262,30 @@ test('modern profile saves contact and photo in the header, with password editin
  const file=new win.File([Uint8Array.from(Buffer.from(photo,'base64'))],'avatar.png',{type:'image/png'});Object.defineProperty($('#avatar-file-input'),'files',{value:[file],configurable:true});$('#avatar-file-input').dispatchEvent(new win.Event('change'));await wait(()=>!$('#avatar-preview-bar').classList.contains('hidden'));$('#btn-save-avatar').click();await wait(()=>!!$('#header-profile img'));assert.equal($('#header-profile img').getAttribute('src'),'data:image/png;base64,'+photo);await wait(()=>!!$('#btn-remove-avatar'));assert.equal($('#pf-contact-email').value,'profile.ui@example.com');
  $('#profile-change-password').click();assert.ok($('#pwd-form'));$('#pf-cur-pwd').value='123456';$('#pf-new-pwd').value='profile-ui-new-password';$('#pf-confirm-pwd').value='different-password';submit('#pwd-form');assert.match($('#password-error').textContent,/do not match/);$('#pf-confirm-pwd').value='profile-ui-new-password';submit('#pwd-form');await wait(()=>$('#modal-overlay').classList.contains('hidden'));assert.equal((await login('student@dll.edu.ph','student','profile-ui-new-password')).status,200);assert.deepEqual(ui.errors,[]);
  }finally{ui.dom.window.close();}
+});
+
+test('backend hardening: profile clearing, role guards, history names, login domain and faculty deactivation',async()=>{
+ assert.equal((await request('/api/profile','PUT',{specialization:''},faculty)).status,200);
+ assert.equal((await request('/api/profile','GET',null,faculty)).data.specialization,'');
+ assert.equal((await request('/api/profile','PUT',{name:'System Admin'},admin)).status,200);
+ assert.notEqual((await request('/api/profile','GET',null,admin)).data.department,'BSIT');
+ assert.equal((await request('/api/appointments','GET',null,admin)).status,403);
+ assert.equal((await request('/api/stats','GET',null,admin)).status,403);
+ assert.equal((await request('/api/queue','GET',null,admin)).status,403);
+ assert.equal((await request('/api/analytics?status=bogus','GET',null,admin)).status,400);
+ assert.equal((await request('/api/queue?date=not-a-date','GET',null,faculty)).status,400);
+ assert.equal((await login('faculty@evil.example','faculty','123456')).status,401);
+ const anyId=db.prepare('SELECT id FROM appointments ORDER BY id LIMIT 1').get().id;
+ const hist=(await request('/api/appointments/'+anyId+'/history','GET',null,admin)).data;
+ assert.ok(hist.appointment.student_name && hist.appointment.faculty_name);
+ const made=await request('/api/admin/users','POST',{role:'faculty',faculty_id:'FAC-DEACT',name:'Prof. Temporary',specialization:'QA',password:'temp-faculty-password'},admin);
+ assert.equal(made.status,201);
+ const fid=made.data.user.id;
+ const futureDate=dateAfter(125);
+ const apptId=Number(db.prepare("INSERT INTO appointments(student_id,faculty_id,date,time_slot,end_time,purpose,status,checkin_code) VALUES(1,?,?,'10:00','10:30','Deactivation check','approved','DEACT-CODE')").run(fid,futureDate).lastInsertRowid);
+ const deact=await request('/api/admin/users/'+fid,'PUT',{is_active:false},admin);
+ assert.equal(deact.status,200);assert.equal(deact.data.affected_appointments_count,1);
+ assert.ok(db.prepare("SELECT id FROM notifications WHERE user_id=1 AND related_id=? AND title='Faculty Account Unavailable'").get(apptId));
+ const studentFresh=(await login('student@dll.edu.ph','student','profile-ui-new-password')).cookie;
+ assert.equal((await request('/api/appointments/'+apptId+'/pass','GET',null,studentFresh)).status,409);
 });

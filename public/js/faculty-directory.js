@@ -1,8 +1,8 @@
 /* Interactive directory. Availability always comes from the shared scheduling API. */
 window.createFacultyDirectory = function ({api, escapeHtml:e, renderAvatarImg, currentUser, onBook}) {
   const today=()=>new Date().toLocaleDateString('en-CA',{timeZone:'Asia/Manila'});
-  const dateLabel=d=>new Date(d+'T12:00:00').toLocaleDateString('en-PH',{weekday:'short',month:'short',day:'numeric'});
-  const time=t=>new Date('2000-01-01T'+t).toLocaleTimeString('en-PH',{hour:'numeric',minute:'2-digit'});
+  const dateLabel=d=>new Date(d+'T12:00:00Z').toLocaleDateString('en-PH',{weekday:'short',month:'short',day:'numeric',timeZone:'UTC'});
+  const time=t=>new Date('2000-01-01T'+t+':00+08:00').toLocaleTimeString('en-PH',{hour:'numeric',minute:'2-digit',timeZone:'Asia/Manila'});
   const days=['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'];
   const message=(text)=>`<p class="fd-message" role="status">${e(text)}</p>`;
   return async function render(el) {
@@ -15,7 +15,7 @@ window.createFacultyDirectory = function ({api, escapeHtml:e, renderAvatarImg, c
       el.querySelector('#fd-retry').onclick=()=>render(el);return;
     }
     if(!el.isConnected||!el.contains(loadingNode))return;
-    el.innerHTML=`<section class="fd-hero"><div class="fd-logo-wrap"><img class="fd-logo" src="/images/it-department-logo.png" alt="DLL Information Technology department logo" onerror="this.hidden=true;this.nextElementSibling.hidden=false"><span class="fd-monogram" hidden>IT</span></div><div><span class="fd-eyebrow">DLL · INFORMATION TECHNOLOGY</span><h1>Meet your faculty.</h1><p>Find the right professor, explore their hours, and plan your next consultation.</p></div></section>
+    el.innerHTML=`<section class="fd-hero"><div class="fd-logo-wrap"><img class="fd-logo" src="/images/it-department-logo.png" alt="DLL Information Technology department logo" data-fallback-next="true"><span class="fd-monogram" hidden>IT</span></div><div><span class="fd-eyebrow">DLL · INFORMATION TECHNOLOGY</span><h1>Meet your faculty.</h1><p>Find the right professor, explore their hours, and plan your next consultation.</p></div></section>
       <div class="fd-toolbar"><label class="fd-search"><span>Search faculty</span><input type="search" id="dir-search" placeholder="Name or specialization…"></label><label><span>Availability</span><select id="fd-filter"><option value="all">All faculty</option><option value="available">Available in the next 14 days</option></select></label></div>
       <p id="fd-count" class="fd-count" aria-live="polite"></p><div id="dir-results-container" class="fd-grid"></div>`;
     const recs=new Map();
@@ -27,17 +27,21 @@ window.createFacultyDirectory = function ({api, escapeHtml:e, renderAvatarImg, c
       el.querySelector('#fd-count').textContent=`${list.length} faculty member${list.length===1?'':'s'}${recs.size<faculty.length?' · Checking upcoming availability…':''}`;
       grid.innerHTML=list.length?list.map(f=>{
         const r=recs.get(f.id),next=r?.recommended;
-        return `<button class="fd-card" data-faculty="${f.id}" aria-label="View profile and availability for ${e(f.name)}"><span class="fd-card-top"><span class="faculty-avatar">${renderAvatarImg(f.avatar,f.name,'faculty')}</span><span class="fd-arrow" aria-hidden="true">↗</span></span><h2>${e(f.name)}</h2><p class="fd-dept">Information Technology</p><p class="fd-specialization">${e(f.specialization||'Specialization not provided')}</p><span class="fd-next ${next?'fd-has-slots':''}"><span>${next?'NEXT AVAILABLE':r?.error?'AVAILABILITY':r?'UPCOMING SCHEDULE':'CHECKING AVAILABILITY'}</span><strong>${next?`${e(dateLabel(next.date))} · ${e(time(next.time_slot))}`:r?.error?'Open profile to retry':r?'No open slots in the next 14 days':'Please wait…'}</strong></span><span class="fd-card-link">View profile & availability <span aria-hidden="true">→</span></span></button>`;
+        return `<button type="button" class="fd-card" data-faculty="${f.id}" aria-label="View profile and availability for ${e(f.name)}"><span class="fd-card-top"><span class="faculty-avatar">${renderAvatarImg(f.avatar,f.name,'faculty')}</span><span class="fd-arrow" aria-hidden="true">↗</span></span><span class="fd-card-name">${e(f.name)}</span><span class="fd-dept">Information Technology</span><span class="fd-specialization">${e(f.specialization||'Specialization not provided')}</span><span class="fd-next ${next?'fd-has-slots':''}"><span>${next?'NEXT AVAILABLE':r?.error?'AVAILABILITY':r?'UPCOMING SCHEDULE':'CHECKING AVAILABILITY'}</span><strong>${next?`${e(dateLabel(next.date))} · ${e(time(next.time_slot))}`:r?.error?'Open profile to retry':r?'No open slots in the next 14 days':'Please wait…'}</strong></span><span class="fd-card-link">View profile & availability <span aria-hidden="true">→</span></span></button>`;
       }).join(''):message(available&&recs.size<faculty.length?'Checking faculty schedules…':'No faculty match these filters. Try another search or view all faculty.');
       grid.querySelectorAll('[data-faculty]').forEach(b=>b.onclick=()=>openProfile(faculty.find(f=>f.id===Number(b.dataset.faculty)),b));
     }
     el.querySelector('#dir-search').oninput=draw;el.querySelector('#fd-filter').onchange=draw;draw();
     // A small worker pool avoids sending one burst of requests for the whole directory.
-    let index=0;
+    let index=0,loadingRecs=false;
     async function loadRecommendations() {
-      await Promise.all(Array.from({length:Math.min(3,faculty.length)},async()=>{
-        while(index<faculty.length&&search.isConnected){const f=faculty[index++];try{recs.set(f.id,await api(`/api/faculty/${f.id}/recommendation`));}catch{recs.set(f.id,{error:true});}if(search.isConnected)draw();}
-      }));
+      if(loadingRecs||index>=faculty.length)return;
+      loadingRecs=true;
+      try {
+        await Promise.all(Array.from({length:Math.min(3,faculty.length)},async()=>{
+          while(index<faculty.length&&search.isConnected){const f=faculty[index++];try{recs.set(f.id,await api(`/api/faculty/${f.id}/recommendation`));}catch{recs.set(f.id,{error:true});}if(search.isConnected)draw();}
+        }));
+      } finally { loadingRecs=false; }
     }
     await loadRecommendations();
 
@@ -61,14 +65,14 @@ window.createFacultyDirectory = function ({api, escapeHtml:e, renderAvatarImg, c
         content.innerHTML=message('Loading profile and availability…');
         try {
           const [f,recommendations]=await Promise.all([api(`/api/faculty/${summary.id}`),api(`/api/faculty/${summary.id}/recommendation`)]);
-          if(!dialog.isConnected)return;
+          if(!dialog.isConnected||!currentUser())return;
           let selected=null,requestVersion=0;
           const next=recommendations.recommended;
           content.innerHTML=`<div class="fd-profile-identity"><span class="faculty-avatar">${renderAvatarImg(f.avatar,f.name,'faculty')}</span><div><p class="fd-dept">Information Technology</p><p>${e(f.specialization||'Specialization not provided')}</p>${f.faculty_id?`<p class="fd-profile-meta">Faculty ID: ${e(f.faculty_id)}</p>`:''}${f.email?`<p class="fd-profile-meta">${e(f.email)}</p>`:''}</div></div>
-            <section class="fd-section"><h3>Location and instructions</h3>${window.consultationVenue(f,e)}<h3>Consultation hours</h3>${f.schedules.length?`<ul class="fd-hours">${f.schedules.map(s=>`<li><span>${e(s.specific_date?dateLabel(s.specific_date):days[s.day_of_week])}</span><strong>${e(time(s.start_time))} – ${e(time(s.end_time))}<small>${s.slot_duration||15}-minute consultations</small></strong></li>`).join('')}</ul>`:message('No consultation hours have been published yet.')}</section>
-            <section class="fd-section"><h3>Choose a consultation</h3><p class="fd-help">Times are in Philippine Time. Only open slots are shown.</p><label class="fd-date-label" for="fd-date">Consultation date</label><input id="fd-date" type="date" min="${today()}" value="${next?.date||today()}">${next?`<button class="fd-next-button" id="fd-next-date">Next available: ${e(dateLabel(next.date))} · ${e(time(next.time_slot))}</button>`:message('No open slots found in the next 14 days. You can check another date.')}
+            <section class="fd-section"><h2>Location and instructions</h2>${window.consultationVenue(f,e)}<h2>Consultation hours</h2>${f.schedules.length?`<ul class="fd-hours">${f.schedules.map(s=>`<li><span>${e(s.specific_date?dateLabel(s.specific_date):days[s.day_of_week])}</span><strong>${e(time(s.start_time))} – ${e(time(s.end_time))}<small>${s.slot_duration||15}-minute consultations</small></strong></li>`).join('')}</ul>`:message('No consultation hours have been published yet.')}</section>
+            <section class="fd-section"><h2>Choose a consultation</h2><p class="fd-help">Times are in Philippine Time. Only open slots are shown.</p><label class="fd-date-label" for="fd-date">Consultation date</label><input id="fd-date" type="date" min="${today()}" value="${next?.date||today()}">${next?`<button type="button" class="fd-next-button" id="fd-next-date">Next available: ${e(dateLabel(next.date))} · ${e(time(next.time_slot))}</button>`:message('No open slots found in the next 14 days. You can check another date.')}
             <div id="fd-slots" class="fd-slots" aria-live="polite"></div><p id="fd-selection" class="fd-selection" aria-live="polite">Select an available time to continue.</p></section>
-            <div class="fd-booking-footer">${currentUser().role==='student'?'<button class="btn btn-primary" id="fd-book" disabled>Request Consultation →</button><p>Your request will be sent to the faculty member for approval.</p>':'<p>Students can request consultations from this profile.</p>'}</div>`;
+            <div class="fd-booking-footer">${currentUser().role==='student'?'<button type="button" class="btn btn-primary" id="fd-book" disabled>Request Consultation →</button><p>Your request will be sent to the faculty member for approval.</p>':'<p>Students can request consultations from this profile.</p>'}</div>`;
           const dateInput=content.querySelector('#fd-date'),slotsEl=content.querySelector('#fd-slots'),button=content.querySelector('#fd-book'),selection=content.querySelector('#fd-selection');
           async function loadSlots(){
             const version=++requestVersion,date=dateInput.value;selected=null;if(button)button.disabled=true;

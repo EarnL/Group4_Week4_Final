@@ -12,7 +12,7 @@ self.addEventListener('fetch', event => {
   const url = new URL(event.request.url);
   if (event.request.method !== 'GET' || url.origin !== self.location.origin || url.pathname.startsWith('/api/')) return;
   if (event.request.mode === 'navigate') {
-    event.respondWith(fetch(event.request).catch(() => caches.match('/offline.html')));
+    event.respondWith(fetch(event.request).catch(() => caches.match('/offline.html').then(res => res || new Response('<!doctype html><title>Offline</title><p>You are offline. Reconnect and reload.</p>', { status: 503, headers: { 'Content-Type': 'text/html; charset=utf-8' } }))));
   } else if (PUBLIC_FILES.includes(url.pathname)) {
     event.respondWith(caches.match(event.request).then(cached => cached || fetch(event.request)));
   }

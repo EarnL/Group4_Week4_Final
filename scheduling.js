@@ -59,7 +59,12 @@ function createSchedulingService(db, notify) {
   const event = async (id, actor, action, details = {}) => await db.prepare('INSERT INTO appointment_events(appointment_id,actor_id,action,details) VALUES(?,?,?,?)').run(id, actor, action, JSON.stringify(details));
   const code = () => 'DLL-' + crypto.randomBytes(10).toString('hex').toUpperCase();
   const own = (user, a) => user.role === 'student' ? a.student_id === user.id : user.role === 'faculty' ? a.faculty_id === user.id : false;
-  async function appointment(id, user, allowAdmin = false) {const a = await db.prepare('SELECT * FROM appointments WHERE id=?').get(id);if (!a) fail('Appointment not found', 404);if (!own(user, a) && !(allowAdmin && user.role === 'admin')) fail('Forbidden', 403);return Object.assign(a, await db.prepare('SELECT consultation_location,meeting_link,consultation_instructions FROM users WHERE id=?').get(a.faculty_id));}
+  async function appointment(id, user, allowAdmin = false) {
+    const a = await db.prepare('SELECT a.*,s.name AS student_name,s.course AS student_course,s.student_id AS sid,f.name AS faculty_name,f.department AS faculty_dept,f.consultation_location,f.meeting_link,f.consultation_instructions FROM appointments a JOIN users s ON s.id=a.student_id JOIN users f ON f.id=a.faculty_id WHERE a.id=?').get(id);
+    if (!a) fail('Appointment not found', 404);
+    if (!own(user, a) && !(allowAdmin && user.role === 'admin')) fail('Forbidden', 403);
+    return a;
+  }
   async function resolvePending(id) {await db.prepare("UPDATE reschedule_requests SET status='superseded',responded_at=datetime('now','localtime') WHERE appointment_id=? AND status='pending'").run(id);}
   async function affected(id, predicate) {return (await db.prepare("SELECT a.id,a.date,a.time_slot,a.end_time,a.status,u.name AS student_name FROM appointments a JOIN users u ON u.id=a.student_id WHERE a.faculty_id=? AND a.status IN ('pending','approved','checked-in') AND a.date>=? ORDER BY a.date,a.time_slot").all(id, schoolDate())).filter(predicate);}
   const requireResolved = (list) => {if (list.length) fail('Resolve the affected appointments before saving this availability change. Existing bookings have been preserved.', 409, { affected_appointments: list });};
