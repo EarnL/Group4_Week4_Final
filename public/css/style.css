@@ -2049,6 +2049,29 @@ table.data-table tr:hover td { background: #f8fafc; }
 .combobox-dropdown{z-index:50}
 .account-role-badge.faculty{color:#1b5e4b}
 .account-status.active{color:#16654e}
+.account-role-tabs{display:flex;gap:.5rem;flex-wrap:wrap;margin-bottom:1rem}
+.account-role-tab{display:inline-flex;align-items:center;gap:.45rem;padding:.55rem .95rem;border:1px solid var(--border);border-radius:10px;background:#fff;color:var(--text-muted);font-size:.82rem;font-weight:600;cursor:pointer;transition:background .15s,border-color .15s,color .15s}
+.account-role-tab span{display:inline-flex;align-items:center;justify-content:center;min-width:22px;height:20px;padding:0 6px;border-radius:20px;background:#f1f5f9;color:var(--text-muted);font-size:.72rem;font-weight:700}
+.account-role-tab:hover{border-color:#9bc9bc;color:var(--primary)}
+.account-role-tab.active{background:var(--accent-light);border-color:var(--accent);color:#0b5645}
+.account-role-tab.active span{background:var(--accent);color:#fff}
+.account-groups{display:flex;flex-direction:column;gap:1.25rem;padding:0 1.2rem 1.25rem}
+.account-group{border:1px solid var(--border);border-radius:12px;overflow:hidden;background:#fff}
+.account-group-header{display:flex;align-items:center;justify-content:space-between;gap:1rem;padding:.9rem 1.15rem;border-bottom:1px solid var(--border);background:#f7faf9;flex-wrap:wrap}
+.account-group-faculty .account-group-header{background:#f1f8f5;border-bottom-color:#d8ebe4}
+.account-group-student .account-group-header{background:#f3f7fc;border-bottom-color:#dde7f3}
+.account-group-admin .account-group-header{background:#f7f4fb;border-bottom-color:#e5ddf2}
+.account-group-title{display:flex;align-items:center;gap:.75rem}
+.account-group-title h2{font-size:.95rem;font-weight:700;color:var(--primary);margin:0}
+.account-group-title p{font-size:.74rem;color:var(--text-muted);margin:.1rem 0 0}
+.account-group-icon{display:inline-flex;align-items:center;justify-content:center;width:34px;height:34px;border-radius:9px;flex-shrink:0}
+.account-group-icon.faculty{background:#dff3eb;color:#11644f}
+.account-group-icon.student{background:#e1ecf9;color:#285a8f}
+.account-group-icon.admin{background:#ece3f8;color:#624291}
+.account-group-count{font-size:.73rem;font-weight:700;color:var(--text-muted);background:#fff;border:1px solid var(--border);border-radius:20px;padding:.22rem .65rem;white-space:nowrap}
+.account-avatar.admin{background:#f2edfa;color:#624291}
+.account-detail-cell{font-size:.8rem;color:var(--text)}
+@media(max-width:700px){.account-groups{padding:0 .75rem 1rem}.account-group-header{padding:.8rem .9rem}}
 body{background:radial-gradient(circle at 85% -10%,#d9f0e8 0,transparent 27rem),var(--bg)}
 button,.btn,a,input,select,textarea{-webkit-tap-highlight-color:transparent}
 .btn{transition:transform .18s ease,box-shadow .18s ease,background .18s ease,border-color .18s ease}

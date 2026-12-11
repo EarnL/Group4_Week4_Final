@@ -75,8 +75,15 @@ window.createAccountScreens = function ({api,escapeHtml:e,openModal,closeModal,t
       const users=await api('/api/admin/users');
       if(!el.isConnected||!el.contains(marker)||!currentUser())return;
       const departments=[]; // Kept only for older dialog markup; selector contains BSIT only.
-      el.innerHTML=heading('PEOPLE & ACCESS','User accounts','A home for every student and faculty member.',`<div class="wf-header-actions"><button id="admin-create-student" class="btn btn-outline">Create Student Account</button><button id="admin-create-faculty" class="btn btn-primary">${icon(icons.plus,18)} Create Faculty Account</button></div>`)+`
-      <div class="card account-directory"><div class="account-toolbar"><label class="account-search">${icon(icons.search,18)}<input id="account-search" aria-label="Search accounts" placeholder="Search name, ID, or department…"></label><select id="account-role" aria-label="Filter by role"><option value="">All roles</option><option value="student">Students</option><option value="faculty">Faculty</option><option value="admin">Administrators</option></select><select id="account-status" aria-label="Filter by status"><option value="">All statuses</option><option value="1">Active</option><option value="0">Deactivated</option></select></div><div class="account-table-meta"><span id="account-result-count"></span><span>Student registration is self-service</span></div><div id="account-table"></div></div>`;
+      const countByRole=r=>users.filter(u=>u.role===r).length;
+      el.innerHTML=heading('PEOPLE & ACCESS','User accounts','Manage faculty members, students, and administrators in separate directories.',`<div class="wf-header-actions"><button id="admin-create-student" class="btn btn-outline">Create Student Account</button><button id="admin-create-faculty" class="btn btn-primary">${icon(icons.plus,18)} Create Faculty Account</button></div>`)+`
+      <div class="account-role-tabs" role="tablist" aria-label="Account role groups">
+        <button type="button" role="tab" class="account-role-tab active" data-role-tab="" aria-selected="true">All Accounts <span>${users.length}</span></button>
+        <button type="button" role="tab" class="account-role-tab" data-role-tab="faculty" aria-selected="false">Faculty <span>${countByRole('faculty')}</span></button>
+        <button type="button" role="tab" class="account-role-tab" data-role-tab="student" aria-selected="false">Students <span>${countByRole('student')}</span></button>
+        <button type="button" role="tab" class="account-role-tab" data-role-tab="admin" aria-selected="false">Administrators <span>${countByRole('admin')}</span></button>
+      </div>
+      <div class="card account-directory"><div class="account-toolbar"><label class="account-search">${icon(icons.search,18)}<input id="account-search" aria-label="Search accounts" placeholder="Search name, ID, course, or specialization…"></label><select id="account-role" aria-label="Filter by role"><option value="">All roles</option><option value="faculty">Faculty</option><option value="student">Students</option><option value="admin">Administrators</option></select><select id="account-status" aria-label="Filter by status"><option value="">All statuses</option><option value="1">Active</option><option value="0">Deactivated</option></select></div><div class="account-table-meta"><span id="account-result-count"></span><span>Student registration is self-service</span></div><div id="account-table"></div></div>`;
       const refresh=()=>renderAccounts(el);
       const createAccount=role=>{
         const student=role==='student';
@@ -98,13 +105,56 @@ window.createAccountScreens = function ({api,escapeHtml:e,openModal,closeModal,t
         openModal('Reset password',`<form id="account-dialog-form" class="account-form"><p class="account-form-intro">Set a new password for <strong>${e(user.name)}</strong>. Their existing sessions will be signed out.</p><div class="field"><label for="reset-password">New password</label><input id="reset-password" name="password" type="password" minlength="8" maxlength="72" autocomplete="new-password" required></div><div class="field"><label for="reset-confirm">Confirm password</label><input id="reset-confirm" name="confirm" type="password" minlength="8" maxlength="72" autocomplete="new-password" required></div>${dialogError}</form>`,footer('Reset password'));
         wireForm(async form=>{if(form.get('password')!==form.get('confirm'))throw Error('Your passwords do not match.');await api('/api/admin/users/'+user.id+'/password',{method:'POST',body:{password:form.get('password')}});toast('Password reset. Share it privately with the account owner.','success');});
       }
+      const roleGroups=[
+        {role:'faculty',title:'Faculty Members',subtitle:'BSIT consultation advisers',iconPath:icons.faculty,idCol:'Faculty ID',detailCol:'Specialization'},
+        {role:'student',title:'Students',subtitle:'Registered BSIT students',iconPath:icons.users,idCol:'Student Number',detailCol:'Course / Section'},
+        {role:'admin',title:'Administrators',subtitle:'Portal access management',iconPath:icons.check,idCol:'Access',detailCol:'Scope'}
+      ];
+      function syncRoleTabs(selected){
+        el.querySelectorAll('[data-role-tab]').forEach(btn=>{
+          const active=btn.dataset.roleTab===selected;
+          btn.classList.toggle('active',active);
+          btn.setAttribute('aria-selected',String(active));
+        });
+      }
+      function renderGroup(group,rows){
+        const sorted=[...rows].sort((a,b)=>a.name.localeCompare(b.name));
+        return `<section class="account-group account-group-${group.role}">
+          <div class="account-group-header">
+            <div class="account-group-title">
+              <span class="account-group-icon ${group.role}">${icon(group.iconPath,17)}</span>
+              <div><h2>${group.title}</h2><p>${group.subtitle}</p></div>
+            </div>
+            <span class="account-group-count">${sorted.length} ${sorted.length===1?'account':'accounts'}</span>
+          </div>
+          <div class="table-wrapper">
+            <table class="data-table account-user-table">
+              <thead><tr><th>Name</th><th>${group.idCol}</th><th>${group.detailCol}</th><th>Status</th><th>Manage</th></tr></thead>
+              <tbody>${sorted.map(u=>{
+                const idText=u.role==='faculty'?(u.faculty_id||'—'):u.role==='student'?(u.student_id||'—'):'Administrator';
+                const detailText=u.role==='faculty'?(u.specialization||'Not specified'):u.role==='student'?(u.course||'—'):'BSIT Portal';
+                return `<tr>
+                  <td><div class="account-person"><span class="account-avatar ${u.role}">${e(u.name.charAt(0))}</span><div><strong>${e(u.name)}</strong><small>${e(u.department||'BSIT')}</small></div></div></td>
+                  <td><span class="account-role-badge ${u.role}">${e(u.role)}</span><small class="account-table-id">${e(idText)}</small></td>
+                  <td><span class="account-detail-cell">${e(detailText)}</span></td>
+                  <td><span class="account-status ${u.is_active?'active':'inactive'}"><i></i>${u.is_active?'Active':'Deactivated'}</span></td>
+                  <td>${u.role==='admin'?`<span class="account-muted">${u.id===currentUser().id?'Your account':'Administrator'}</span>`:`<div class="account-row-actions"><button type="button" class="btn btn-outline btn-sm" data-user-edit="${u.id}">Edit</button><button type="button" class="account-text-button" data-user-reset="${u.id}">Reset password</button><button type="button" class="account-text-button ${u.is_active?'danger':''}" data-user-toggle="${u.id}">${u.is_active?'Deactivate':'Reactivate'}</button></div>`}</td>
+                </tr>`;
+              }).join('')}</tbody>
+            </table>
+          </div>
+        </section>`;
+      }
       function table() {
         const search=$('#account-search').value.toLowerCase().trim(),role=$('#account-role').value,status=$('#account-status').value;
+        syncRoleTabs(role);
         const filtered=users.filter(u=>(!role||u.role===role)&&(status===''||String(u.is_active)===status)&&[u.name,u.student_id,u.faculty_id,u.department,u.course,u.specialization].some(v=>String(v||'').toLowerCase().includes(search)));
         $('#account-result-count').textContent=filtered.length+' account'+(filtered.length===1?'':'s');
-        $('#account-table').innerHTML=filtered.length?`<div class="table-wrapper"><table class="data-table account-user-table"><thead><tr><th>Person</th><th>Role / ID</th><th>Department</th><th>Status</th><th>Manage</th></tr></thead><tbody>${filtered.map(u=>`<tr><td><div class="account-person"><span class="account-avatar ${u.role==='faculty'?'faculty':''}">${e(u.name.charAt(0))}</span><div><strong>${e(u.name)}</strong><small>${e(u.course||u.specialization||'Portal administrator')}</small></div></div></td><td><span class="account-role-badge ${u.role}">${e(u.role)}</span><small class="account-table-id">${e(u.student_id||u.faculty_id||'—')}</small></td><td>${e(u.department||'—')}</td><td><span class="account-status ${u.is_active?'active':'inactive'}"><i></i>${u.is_active?'Active':'Deactivated'}</span></td><td>${u.role==='admin'?`<span class="account-muted">${u.id===currentUser().id?'Your account':'Administrator'}</span>`:`<div class="account-row-actions"><button class="btn btn-outline btn-sm" data-user-edit="${u.id}">Edit</button><button class="account-text-button" data-user-reset="${u.id}">Reset password</button><button class="account-text-button ${u.is_active?'danger':''}" data-user-toggle="${u.id}">${u.is_active?'Deactivate':'Reactivate'}</button></div>`}</td></tr>`).join('')}</tbody></table></div>`:empty('No accounts found','Try another name, student number, or filter.');
+        const sections=roleGroups.map(g=>({group:g,rows:filtered.filter(u=>u.role===g.role)})).filter(x=>x.rows.length>0);
+        $('#account-table').innerHTML=sections.length?`<div class="account-groups">${sections.map(x=>renderGroup(x.group,x.rows)).join('')}</div>`:empty('No accounts found','Try another name, student number, or filter.');
         for(const [attribute,handler] of [['userEdit',edit],['userReset',reset],['userToggle',toggle]]){const selector=attribute.replace(/[A-Z]/g,c=>'-'+c.toLowerCase());el.querySelectorAll('[data-'+selector+']').forEach(b=>b.onclick=()=>handler(users.find(u=>u.id===Number(b.dataset[attribute]))));}
       }
+      el.querySelectorAll('[data-role-tab]').forEach(btn=>btn.onclick=()=>{$('#account-role').value=btn.dataset.roleTab;table();});
       $('#account-search').oninput=table;$('#account-role').onchange=table;$('#account-status').onchange=table;table();
     }catch(err){if(el.isConnected&&el.contains(marker)){error(el,err);$('#account-retry').onclick=()=>renderAccounts(el);}}
   }
